@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "Bash(git -C /Users/yoshioka/Works/private-dev/minedock status)",
+      "Bash(git -C /Users/yoshioka/Works/private-dev/minedock log --oneline)",
+      "Bash(git -C /Users/yoshioka/Works/private-dev/minedock add .gitignore CLAUDE.md .claude/ .kiro/)"
+    ]
+  }
+}
