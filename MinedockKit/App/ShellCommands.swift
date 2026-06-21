@@ -1,0 +1,40 @@
+import SwiftUI
+
+/// アプリのキーボードショートカット（要件 5.4）。
+///
+/// ペイン間のフォーカス移動とよく使う操作（タブを閉じる / 再読み込み）をメニューコマンドとして提供する。
+/// 操作対象は `FocusedValues.appCoordinator`（最前面ウィンドウの `AppShellView` が公開）。
+/// アプリ scene の `.commands` に取り付けて使用する。
+public struct ShellCommands: Commands {
+    @FocusedValue(\.appCoordinator) private var coordinator
+
+    public init() {}
+
+    public var body: some Commands {
+        CommandMenu("表示") {
+            Button("左ペインへフォーカス") {
+                coordinator?.focusSidebar()
+            }
+            .keyboardShortcut("[", modifiers: [.command])
+
+            Button("中央ペインへフォーカス") {
+                coordinator?.focusContent()
+            }
+            .keyboardShortcut("]", modifiers: [.command])
+
+            Divider()
+
+            Button("タブを閉じる") {
+                coordinator?.closeActiveTab()
+            }
+            .keyboardShortcut("w", modifiers: [.command])
+            .disabled(coordinator?.issueViewModel.activeTab == nil)
+
+            Button("再読み込み") {
+                guard let coordinator else { return }
+                Task { await coordinator.reloadActive() }
+            }
+            .keyboardShortcut("r", modifiers: [.command])
+        }
+    }
+}

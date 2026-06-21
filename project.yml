@@ -1,0 +1,100 @@
+name: minedock
+options:
+  bundleIdPrefix: com.minedock
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+
+packages:
+  MarkdownUI:
+    url: https://github.com/gonzalezreal/swift-markdown-ui
+    from: "2.0.0"
+
+targets:
+  # 検証可能なロジック層 + SwiftUI View をまとめたフレームワーク。
+  # アプリ起動・署名なしで単体テスト可能にするための分離。
+  MinedockKit:
+    type: framework
+    platform: macOS
+    sources:
+      - path: MinedockKit
+    dependencies:
+      - package: MarkdownUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.minedock.MinedockKit
+        GENERATE_INFOPLIST_FILE: YES
+        DEFINES_MODULE: YES
+
+  # 薄い @main アプリシェル。MinedockKit を import する。
+  minedock:
+    type: application
+    platform: macOS
+    sources:
+      - path: minedock
+    dependencies:
+      - target: MinedockKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.minedock.app
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        INFOPLIST_KEY_NSHumanReadableCopyright: ""
+        CODE_SIGN_ENTITLEMENTS: minedock/minedock.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+
+  # 単体テスト: MinedockKit にリンクし、アプリをホストしない（高速・署名不要）。
+  MinedockKitTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: MinedockKitTests
+    dependencies:
+      - target: MinedockKit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+  # UI テスト: アプリを起動するため Xcode 環境が必要（後続フェーズで実行）。
+  minedockUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - path: minedockUITests
+    dependencies:
+      - target: minedock
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  # サブエージェントの主要検証用: アプリを起動せず単体テストのみ実行。
+  MinedockKit:
+    build:
+      targets:
+        MinedockKit: all
+        MinedockKitTests: [test]
+    test:
+      targets:
+        - MinedockKitTests
+      coverageTargets:
+        - MinedockKit
+  # アプリ全体 + UI テスト用（Xcode 環境向け）。
+  minedock:
+    build:
+      targets:
+        minedock: all
+    test:
+      targets:
+        - MinedockKitTests
+        - minedockUITests
