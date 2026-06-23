@@ -46,11 +46,22 @@ struct AppShellView: View {
             ProjectTreePanelView(
                 panel: coordinator.treePanelViewModel,
                 treeViewModel: coordinator.treeViewModel,
-                fileService: coordinator.localFileService
+                fileService: coordinator.localFileService,
+                onOpenIssue: { id in
+                    Task { await coordinator.openIssue(id) }
+                },
+                onOpenWiki: { projectIdentifier, title in
+                    Task { await coordinator.openWiki(projectIdentifier: projectIdentifier, title: title) }
+                }
             )
             Divider()
-            ServerSidebarView(viewModel: coordinator.serverViewModel)
-                .frame(maxHeight: 220)
+            ServerSidebarView(
+                viewModel: coordinator.serverViewModel,
+                onSelectServer: { id in
+                    Task { await coordinator.selectServer(id) }
+                }
+            )
+            .frame(maxHeight: 220)
         }
         .accessibilityIdentifier("Sidebar")
         .focused($focusedPane, equals: .sidebar)
@@ -58,22 +69,39 @@ struct AppShellView: View {
 
     // MARK: - 中央ペイン
 
-    @ViewBuilder
     private var content: some View {
+        // 中央ペインはネストした ViewModel（issue/wiki）の変更で切り替わる必要があるため、
+        // それらを直接 @ObservedObject する専用ビューへ委譲する（コーディネータ経由だと監視されない）。
+        CenterContentView(
+            issueViewModel: coordinator.issueViewModel,
+            wikiViewModel: coordinator.wikiViewModel
+        )
+        .focused($focusedPane, equals: .content)
+    }
+}
+
+/// 中央ペイン。開いているチケットタブがあればそれを、無ければ Wiki を表示する。
+///
+/// `issueViewModel.openTabs` / `wikiViewModel.state` の変更に追従するため両 ViewModel を
+/// 直接観測する（親が `AppCoordinator` のみを観測すると入れ子の変更が伝播しない）。
+private struct CenterContentView: View {
+    @ObservedObject var issueViewModel: IssueViewModel
+    @ObservedObject var wikiViewModel: WikiViewModel
+
+    var body: some View {
         VStack(spacing: 0) {
-            if !coordinator.issueViewModel.openTabs.isEmpty {
-                IssueTabBarView(viewModel: coordinator.issueViewModel)
+            if !issueViewModel.openTabs.isEmpty {
+                IssueTabBarView(viewModel: issueViewModel)
                 Divider()
-                if let tab = coordinator.issueViewModel.activeTab {
-                    IssueDetailView(tab: tab, viewModel: coordinator.issueViewModel)
+                if let tab = issueViewModel.activeTab {
+                    IssueDetailView(tab: tab, viewModel: issueViewModel)
                 } else {
                     placeholder
                 }
             } else {
-                WikiPageView(viewModel: coordinator.wikiViewModel)
+                WikiPageView(viewModel: wikiViewModel)
             }
         }
-        .focused($focusedPane, equals: .content)
     }
 
     private var placeholder: some View {

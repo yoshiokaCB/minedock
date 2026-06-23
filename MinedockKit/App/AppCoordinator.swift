@@ -87,7 +87,7 @@ final class AppCoordinator: ObservableObject {
 
     /// アプリ全体のテーマを適用し、開いている全チケットタブ/Wiki ページを再描画する。
     ///
-    /// Markdown（`.attributed`）と Textile（WebView/`.html`）の両経路が同一呼び出しで
+    /// Markdown（環境追従）と Textile（WebView/`.html`）の両経路が同一呼び出しで
     /// 再レンダリングされるよう、Issue/Wiki 両 ViewModel へ必ずファンアウトする（要件 5.3）。
     func applyTheme(_ theme: AppTheme) {
         guard theme != self.theme else { return }
@@ -113,6 +113,18 @@ final class AppCoordinator: ObservableObject {
     func activate(context: RedmineServerContext) {
         issueViewModel.activate(context: context)
         wikiViewModel.activate(context: context)
+    }
+
+    // MARK: - 2.2 / 3.1 / 4.1 ツリー選択 → 中央ペインで開く
+
+    /// ツリーで選択されたチケットを中央ペインのタブで開く（要件 3.1, 3.3）。
+    func openIssue(_ id: Int) async {
+        await issueViewModel.openIssue(id)
+    }
+
+    /// ツリーで選択された Wiki ページを中央ペインで開く（要件 4.1）。
+    func openWiki(projectIdentifier: String, title: String) async {
+        await wikiViewModel.load(projectId: projectIdentifier, title: title)
     }
 
     // MARK: - 5.4 ショートカットアクション

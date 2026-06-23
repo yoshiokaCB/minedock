@@ -7,6 +7,11 @@ import SwiftUI
 struct ProjectTreeView: View {
     @ObservedObject var viewModel: ProjectTreeViewModel
 
+    /// チケット選択時のハンドラ（中央ペインで開く）。
+    var onOpenIssue: (Int) -> Void = { _ in }
+    /// Wiki 選択時のハンドラ（プロジェクト識別子 + ページタイトル）。
+    var onOpenWiki: (String, String) -> Void = { _, _ in }
+
     var body: some View {
         switch viewModel.projectsState {
         case .idle:
@@ -17,7 +22,12 @@ struct ProjectTreeView: View {
         case .loaded:
             List {
                 ForEach(viewModel.rootNodes) { node in
-                    ProjectNodeRow(node: node, viewModel: viewModel)
+                    ProjectNodeRow(
+                        node: node,
+                        viewModel: viewModel,
+                        onOpenIssue: onOpenIssue,
+                        onOpenWiki: onOpenWiki
+                    )
                 }
             }
             .listStyle(.sidebar)
@@ -37,12 +47,19 @@ struct ProjectTreeView: View {
 private struct ProjectNodeRow: View {
     @ObservedObject var node: ProjectNode
     let viewModel: ProjectTreeViewModel
+    let onOpenIssue: (Int) -> Void
+    let onOpenWiki: (String, String) -> Void
 
     var body: some View {
         DisclosureGroup(isExpanded: expansionBinding) {
             // 子プロジェクト（下位階層）
             ForEach(node.children) { child in
-                ProjectNodeRow(node: child, viewModel: viewModel)
+                ProjectNodeRow(
+                    node: child,
+                    viewModel: viewModel,
+                    onOpenIssue: onOpenIssue,
+                    onOpenWiki: onOpenWiki
+                )
             }
             issuesSection
             wikiSection
@@ -73,10 +90,16 @@ private struct ProjectNodeRow: View {
             loadingRow("チケットを読み込み中…")
         case .loaded(let page):
             ForEach(page.items) { issue in
-                Label(issue.subject, systemImage: "doc.text")
-                    .task {
-                        await viewModel.loadNextPageIfNeeded(projectId: node.project.id, current: issue)
-                    }
+                Button {
+                    onOpenIssue(issue.id)
+                } label: {
+                    Label(issue.subject, systemImage: "doc.text")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .task {
+                    await viewModel.loadNextPageIfNeeded(projectId: node.project.id, current: issue)
+                }
             }
         case .error:
             errorRow("チケットの取得に失敗しました")
@@ -92,7 +115,13 @@ private struct ProjectNodeRow: View {
             loadingRow("Wiki を読み込み中…")
         case .loaded(let summaries):
             ForEach(summaries) { wiki in
-                Label(wiki.title, systemImage: "book")
+                Button {
+                    onOpenWiki(node.project.identifier, wiki.title)
+                } label: {
+                    Label(wiki.title, systemImage: "book")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
             }
         case .error:
             errorRow("Wiki の取得に失敗しました")

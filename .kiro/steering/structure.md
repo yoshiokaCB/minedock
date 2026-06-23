@@ -53,5 +53,12 @@
 - 外部依存（ネットワーク、永続化など）はプロトコル経由で抽象化し、差し替え可能にする
 - SwiftUI を優先し、AppKit は macOS 固有の API が必要な場合のみ使用する
 
+### 統合（App 層）の配線規約 ※実装で得た教訓
+
+- **UI イベントは `AppCoordinator` の調停メソッドを経由**して複数 VM へ波及させる。単一 VM の単機能だけを直接呼ぶと連鎖処理（例: サーバー選択→ツリー取得、ツリー選択→中央ペイン表示）が漏れる。コーディネータに `selectServer` / `openIssue` / `openWiki` / `applyTheme` など調停の単一入口を設け、View はそこへ繋ぐ。
+- **SwiftUI は入れ子 ObservableObject を自動監視しない**。親が `AppCoordinator` だけを `@ObservedObject` しても、その中の `IssueViewModel`/`WikiViewModel` の `@Published` 変更では再描画されない。表示の切替が入れ子 VM の状態に依存するビューは、その VM を**直接 `@ObservedObject`** する小さなビューへ分離する。
+- **`List`/`DisclosureGroup` 内の行アクションは `onTapGesture` が吸われる**ことがある。行のタップ操作は `Button`（`.buttonStyle(.plain)`）で実装する。
+- 状態の初期値 `.idle` を `.loading` と同じスピナーで描画しない。`.idle` は**プレースホルダ**、`.loading` のみスピナーにする。
+
 ---
 _Document patterns, not file trees. New files following patterns shouldn't require updates_

@@ -13,7 +13,8 @@ macOS ネイティブアプリケーション。Swift を主言語とし、Apple
 
 ## Key Libraries
 
-- **swift-markdown-ui**（gonzalezreal）: Markdown 本文のレンダリング。`MinedockKit` ターゲットの SPM 依存。
+- **swift-markdown-ui**（gonzalezreal）: Markdown 本文のレンダリング。`MinedockKit` ターゲットの SPM 依存。**View 層で `Markdown` ビューを使う**（見出し/箇条書き/コード/引用/表をブロック描画。既定テーマは `colorScheme` 追従）。
+  - 注意: `AttributedString(markdown:)` + `Text(_:)` は**ブロック要素を視覚化せずフラットになる**ため本文描画には使わない。レンダラは生 Markdown を渡し、描画は View 層に寄せる。
 - Textile レンダリングは外部依存を増やさず、`WKWebView` + ローカル変換 + テーマ別 CSS で対応（`MinedockKit/Core/Rendering`）。
 
 ## Development Standards

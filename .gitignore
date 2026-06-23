@@ -18,6 +18,9 @@ DerivedData/
 .swiftpm/xcode/
 *.resolved
 
+# ローカル実行用の derivedDataPath（アプリ起動確認に使用。コミットしない）
+.build-run/
+
 # CocoaPods
 Pods/
 Podfile.lock

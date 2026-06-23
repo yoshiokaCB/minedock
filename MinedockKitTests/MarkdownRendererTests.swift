@@ -1,95 +1,62 @@
 import XCTest
-import SwiftUI
 @testable import MinedockKit
 
 /// タスク 4.1: MarkdownRenderer の検証（要件 3.2, 4.1, 5.3）。
+///
+/// MarkdownRenderer は生 Markdown を `.markdown` として渡し、見出し/箇条書き/コード等の
+/// 本格描画は View 層（MarkdownUI）が担う。よってここでは経路選択・パススルー・
+/// テーマ非依存・フォールバックを検証する（記法パース自体は MarkdownUI の責務）。
 final class MarkdownRendererTests: XCTestCase {
 
     private let renderer = MarkdownRenderer()
 
-    // MARK: - 経路
+    // MARK: - 経路 / パススルー
 
-    func testMarkdownInputProducesAttributed() {
+    func testMarkdownInputProducesMarkdownCase() {
         let result = renderer.render("Hello", format: .markdown, theme: .light)
-        guard case .attributed = result else {
-            return XCTFail("markdown は .attributed を返すべき")
+        guard case .markdown = result else {
+            return XCTFail("markdown は .markdown を返すべき")
         }
     }
 
-    // MARK: - パース
-
-    func testBoldMarkdownIsParsed() {
-        guard case let .attributed(attr) = renderer.render("**bold**", format: .markdown, theme: .light) else {
-            return XCTFail("expected .attributed")
+    func testMarkdownPayloadIsRawPassthrough() {
+        let source = "# Title\n\n- a\n- b\n\n**bold** `code`"
+        guard case let .markdown(text) = renderer.render(source, format: .markdown, theme: .light) else {
+            return XCTFail("expected .markdown")
         }
-        // 文字列内容から強調マーカーが除去されている（パースされた証拠）。
-        XCTAssertEqual(String(attr.characters), "bold")
-        // intent ランによる強調属性が存在する。
-        let hasBold = attr.runs.contains { run in
-            run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true
-        }
-        XCTAssertTrue(hasBold, "強調インテントが付与されるべき")
+        // 生 Markdown をそのまま渡す（View 層 MarkdownUI が描画する）。
+        XCTAssertEqual(text, source)
     }
 
-    func testHeadingMarkdownIsParsed() {
-        guard case let .attributed(attr) = renderer.render("# Title", format: .markdown, theme: .light) else {
-            return XCTFail("expected .attributed")
-        }
-        XCTAssertEqual(String(attr.characters), "Title")
-        let hasHeading = attr.runs.contains { $0.presentationIntent != nil }
-        XCTAssertTrue(hasHeading, "見出しのブロックインテントが付与されるべき")
-    }
+    // MARK: - テーマ非依存（描画は環境追従）
 
-    func testListMarkdownIsParsed() {
-        guard case let .attributed(attr) = renderer.render("- a\n- b", format: .markdown, theme: .light) else {
-            return XCTFail("expected .attributed")
-        }
-        let text = String(attr.characters)
-        XCTAssertTrue(text.contains("a"))
-        XCTAssertTrue(text.contains("b"))
-        XCTAssertFalse(text.contains("- a"), "リストマーカーは消費されるべき")
-    }
-
-    // MARK: - テーマ
-
-    func testLightAndDarkProduceDifferentForegroundColor() {
-        guard case let .attributed(light) = renderer.render("text", format: .markdown, theme: .light),
-              case let .attributed(dark) = renderer.render("text", format: .markdown, theme: .dark) else {
-            return XCTFail("expected .attributed")
-        }
-        XCTAssertNotEqual(light.foregroundColor, dark.foregroundColor, "テーマで前景色が変わるべき")
-        XCTAssertNotEqual(MarkdownRenderer.primaryColor(for: .light), MarkdownRenderer.primaryColor(for: .dark))
-    }
-
-    func testThemeColorIsApplied() {
-        guard case let .attributed(attr) = renderer.render("text", format: .markdown, theme: .dark) else {
-            return XCTFail("expected .attributed")
-        }
-        XCTAssertEqual(attr.foregroundColor, MarkdownRenderer.primaryColor(for: .dark))
+    func testMarkdownOutputIsThemeIndependent() {
+        let light = renderer.render("# H\n- x", format: .markdown, theme: .light)
+        let dark = renderer.render("# H\n- x", format: .markdown, theme: .dark)
+        XCTAssertEqual(light, dark, "Markdown 出力はテーマ非依存（描画側で colorScheme 追従）")
     }
 
     // MARK: - フォールバック
 
-    func testMalformedMarkdownDoesNotCrashAndReturnsAttributed() {
+    func testMalformedMarkdownDoesNotCrashAndPassesThrough() {
         let nasty = "**unterminated [bad](http:// `code"
-        let result = renderer.render(nasty, format: .markdown, theme: .light)
-        guard case let .attributed(attr) = result else {
-            return XCTFail("expected .attributed")
+        guard case let .markdown(text) = renderer.render(nasty, format: .markdown, theme: .light) else {
+            return XCTFail("expected .markdown")
         }
-        XCTAssertFalse(String(attr.characters).isEmpty)
+        XCTAssertEqual(text, nasty)
     }
 
     func testEmptyInputDoesNotCrash() {
-        let result = renderer.render("", format: .markdown, theme: .light)
-        guard case .attributed = result else {
-            return XCTFail("expected .attributed")
+        guard case let .markdown(text) = renderer.render("", format: .markdown, theme: .light) else {
+            return XCTFail("expected .markdown")
         }
+        XCTAssertEqual(text, "")
     }
 
     func testNonMarkdownFormatFallsBackToPlainAttributed() {
-        // textile が誤って渡された場合もプレーン整形でクラッシュしない。
+        // textile が誤って渡された場合はプレーン整形（.attributed）でクラッシュしない。
         guard case let .attributed(attr) = renderer.render("*x*", format: .textile, theme: .light) else {
-            return XCTFail("expected .attributed")
+            return XCTFail("expected .attributed fallback")
         }
         XCTAssertEqual(String(attr.characters), "*x*", "プレーン整形では記法は解釈されない")
     }

@@ -47,10 +47,10 @@
   - [Down (cmark)](https://github.com/johnxnguyen/Down)
 - **Findings**:
   - Redmine の `*_formatting` 設定により本文は Textile（既定の旧来設定）か Markdown（CommonMark）として保存・返却される。API は HTML へ変換せず生テキストを返す。
-  - Markdown: SwiftUI ネイティブの `AttributedString(markdown:)`、または `swift-markdown-ui` で高品質にレンダリング可能。
+  - Markdown: `AttributedString(markdown:)` はインライン要素（太字/リンク等）のみで、**`Text(AttributedString)` は見出し/箇条書き/コードブロック等のブロック要素を視覚化せずフラットになる**（実装時に確認）。`swift-markdown-ui`（`Markdown` ビュー）はブロック要素を本格描画でき、既定テーマは `colorScheme` に自動追従する。
   - Textile: 成熟した Swift ネイティブパーサは存在しない。実用解は (a) `WKWebView` 上で JS の Textile→HTML 変換ライブラリを使う、(b) 簡易変換を自前実装、(c) フォールバックとして整形済みプレーンテキスト表示。
 - **Implications**:
-  - レンダリングを `ContentRenderer` プロトコルで抽象化し、`MarkdownRenderer`（ネイティブ）と `TextileRenderer`（WKWebView ベース）の 2 実装に分岐。
+  - レンダリングを `ContentRenderer` プロトコルで抽象化し、`MarkdownRenderer`（生 Markdown を `.markdown` で渡し View 層 MarkdownUI が描画）と `TextileRenderer`（WKWebView ベース）の 2 経路に分岐。
   - **判定方針（確定）**: `*_formatting` はインスタンス全体設定で個別 JSON に含まれないため、記法種別は**サーバー登録時にユーザーが指定**し `RedmineServer.contentFormat` に保持する（要件 1.1 の入力項目に追加）。API 由来の自動判定やヒューリスティックには依存せず、不明時のみプレーン整形へフォールバック。
   - 初期実装では Markdown を第一級サポートとし、Textile は WKWebView 経由でレンダリング。リンククリックのナビゲーション（要件 4.2）も WKWebView/AttributedString のリンクハンドリングで実現。
 
@@ -121,10 +121,10 @@
 - **検討した代替案**:
   1. 全文 WKWebView でレンダリング — Markdown でもネイティブ表現を捨てることになる。
   2. Textile を自前パーサ実装 — コスト大・保守困難。
-- **採用アプローチ**: `ContentRenderer` プロトコル + `MarkdownRenderer`（`AttributedString` / swift-markdown-ui）と `TextileRenderer`（WKWebView + JS 変換）。フォーマットはサーバー設定/ヒューリスティックで判定。
-- **Rationale**: Markdown はネイティブ品質、Textile は WKWebView で確実にレンダリング。リンクナビゲーション（4.2）も両実装でハンドリング可能。
-- **Trade-offs**: WKWebView 利用時はネイティブテーマ追従に追加 CSS が必要。
-- **Follow-up**: Textile→HTML 変換ライブラリ（バンドル JS）の選定とダークモード CSS の実機確認。
+- **採用アプローチ（確定）**: `ContentRenderer` プロトコル + `MarkdownRenderer`（生 Markdown を `.markdown(String)` で返し、**View 層の MarkdownUI `Markdown` ビューで描画**）と `TextileRenderer`（WKWebView + ローカル変換 + テーマ別 CSS）。フォーマットはサーバー登録時のユーザー指定で判定（[[Decision: API キーは Keychain]] 周辺の contentFormat 方針）。
+- **Rationale**: `Text(AttributedString)` ではブロック要素がフラットになるため、Markdown は MarkdownUI でブロック描画する。Textile は WKWebView で確実にレンダリング。リンクナビゲーション（4.2）は WKWebView の `decidePolicyFor` でハンドリング。
+- **Trade-offs**: 描画が View 層に寄るため `render` の出力（`.markdown`）はテーマ非依存になり、テーマ追従は Markdown=環境（`colorScheme`）自動 / Textile=明示的な CSS 再描画、と経路で分かれる。
+- **確定事項（実装後）**: テーマ変更時は `AppCoordinator.applyTheme` が Issue/Wiki 両 VM へファンアウトして再描画をトリガ（Textile の CSS 切替に必須、Markdown は環境追従のため実質ノーオペだが両経路を同一トリガで回す）。
 
 ### Decision: API キーは Keychain、サーバーメタデータは app-support JSON に分離保存
 

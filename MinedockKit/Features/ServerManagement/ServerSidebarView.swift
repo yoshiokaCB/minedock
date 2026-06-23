@@ -6,6 +6,9 @@ import SwiftUI
 struct ServerSidebarView: View {
     @ObservedObject var viewModel: ServerViewModel
 
+    /// サーバー選択時のハンドラ。シェルが `AppCoordinator.selectServer`（ツリー起動含む）へ接続する。
+    var onSelectServer: (ServerID) -> Void = { _ in }
+
     @State private var isPresentingEditor = false
 
     var body: some View {
@@ -19,7 +22,7 @@ struct ServerSidebarView: View {
                         )
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            Task { await viewModel.selectServer(server.id) }
+                            onSelectServer(server.id)
                         }
                         .contextMenu {
                             Button(role: .destructive) {

@@ -5,6 +5,8 @@ struct ProjectTreePanelView: View {
     @ObservedObject var panel: ProjectTreePanelViewModel
     @ObservedObject var treeViewModel: ProjectTreeViewModel
     let fileService: LocalFileService
+    var onOpenIssue: (Int) -> Void = { _ in }
+    var onOpenWiki: (String, String) -> Void = { _, _ in }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,7 +22,11 @@ struct ProjectTreePanelView: View {
 
             switch panel.selectedTab {
             case .redmine:
-                ProjectTreeView(viewModel: treeViewModel)
+                ProjectTreeView(
+                    viewModel: treeViewModel,
+                    onOpenIssue: onOpenIssue,
+                    onOpenWiki: onOpenWiki
+                )
             case .localFiles:
                 LocalFileTreeView(service: fileService)
             }

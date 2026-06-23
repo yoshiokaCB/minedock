@@ -1,4 +1,5 @@
 import SwiftUI
+import MarkdownUI
 
 /// Wiki ページの表示（要件 4.1-4.4）。
 ///
@@ -9,7 +10,11 @@ struct WikiPageView: View {
 
     var body: some View {
         switch viewModel.state {
-        case .idle, .loading:
+        case .idle:
+            Text("チケットまたは Wiki ページを選択してください")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .loading:
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded(let rendered):
@@ -35,6 +40,11 @@ struct WikiPageView: View {
     @ViewBuilder
     private func body(_ renderedBody: RenderedBody) -> some View {
         switch renderedBody.content {
+        case .markdown(let text):
+            // MarkdownUI で本格描画（見出し/箇条書き/コード等。テーマは環境追従）。
+            Markdown(text)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .attributed(let attributed):
             Text(attributed)
                 .textSelection(.enabled)

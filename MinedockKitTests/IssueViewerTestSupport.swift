@@ -84,7 +84,7 @@ final class RecordingContentRenderer: ContentRenderer, @unchecked Sendable {
         calls.append(Call(raw: raw, format: format, theme: theme))
         switch format {
         case .markdown:
-            return .attributed(AttributedString(raw))
+            return .markdown(raw)
         case .textile:
             return .html("<p>\(raw)</p>")
         }

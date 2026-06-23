@@ -297,9 +297,16 @@ sequenceDiagram
 | IssueViewModel | Features/IssueViewer | チケット詳細/タブ/フィルタ | 3.1-3.5, 6.1 | RedmineService (P0), ContentRenderer (P1) | State |
 | WikiViewModel | Features/WikiViewer | Wiki 表示/ナビゲーション | 4.1-4.4 | RedmineService (P0), ContentRenderer (P1) | State |
 | LocalFileService | Features/LocalFiles | ローカル FS ブラウズ | 2.4 | FileManager (P1) | Service |
-| AppShellView | App | 2 ペイン/テーマ/ショートカット | 5.1-5.5, 6.4 | ViewModels (P1) | — |
+| AppCoordinator | App | フィーチャー VM の所有・UI イベントの配線・テーマファンアウト | 1.3, 2.x, 3.x, 4.x, 5.3 | 全 ViewModel (P0) | State |
+| AppShellView | App | 2 ペイン/テーマ/ショートカット | 5.1-5.5, 6.4 | AppCoordinator (P1) | — |
 
 UI/プレゼンテーション専用コンポーネント（`ServerSidebarView`, `IssueDetailView`, `WikiPageView`, `LocalFileTreeView`, `IssueFilterView` 等）は新境界を持たないためサマリ行に集約し、以下では新境界を導入する Service と ViewModel を詳細化する。
+
+> **App 統合の配線規約（`AppCoordinator`）** — UI の操作は **必ず `AppCoordinator` の調停メソッドを経由**して複数 VM へ波及させる。直接 VM の単機能だけを呼ぶと連鎖（ツリー活性化・中央ペイン表示）が漏れる（実装時に実際に発生したため明文化）。
+> - サーバー選択 → `selectServer(_:)`：`ServerViewModel` でコンテキスト構築 **＋** `ProjectTreeViewModel.activate`（プロジェクト取得）＋ Issue/Wiki VM へコンテキスト伝搬。
+> - ツリーのチケット選択 → `openIssue(_:)`：中央ペインにタブを開き詳細取得。Wiki 選択 → `openWiki(projectIdentifier:title:)`：中央ペインに表示。
+> - テーマ変更 → `applyTheme(_:)`：Issue/Wiki 両 VM へファンアウト（要件 5.3）。
+> - **SwiftUI の入れ子 ObservableObject 非監視**に注意：中央ペインは `coordinator` 経由ではなく `IssueViewModel`/`WikiViewModel` を直接 `@ObservedObject` するビュー（`CenterContentView`）で監視する。`List`/`DisclosureGroup` 内の行アクションは `onTapGesture` が吸われるため `Button` を用いる。
 
 ### Core / Security
 
@@ -516,13 +523,16 @@ protocol RedmineService {
 | Requirements | 3.2, 4.1, 4.2, 5.3 |
 
 **責務と制約**
-- 入力（生テキスト + 記法種別）からレンダリング結果（`AttributedString` または WKWebView 用 HTML）を生成。
-- 記法種別（`ContentFormat`）は**アクティブサーバーの `contentFormat`（登録時にユーザー指定）**を `RedmineServerContext` 経由で呼び出し側が供給する。チケット/Wiki 個別 JSON には通常含まれないため API 由来の判定には依存しない。値が未設定/不明な場合のみプレーン整形へフォールバック。
-- リンククリックのナビゲーションイベントを呼び出し側へ通知（要件 4.2）。
-- **ライト/ダークモード追従（要件 5.3）**: `render` はテーマを引数に取る純粋関数とし、テーマ変更時の追従は ViewModel 側の責務とする。ViewModel が `colorScheme` の変化を観測し、**開いている全タブ/Wiki を再 `render` してビューへ反映**する（Markdown 経路・Textile=WKWebView 経路の双方を同一トリガーで再描画し、片側のみ追従する不整合を防ぐ）。
+- 入力（生テキスト + 記法種別）からレンダリング結果を生成する。**Markdown は生テキストをそのまま `.markdown` で返し、見出し/箇条書き/コード/引用/表などのブロック要素は View 層（MarkdownUI）が本格描画する**。`Text(AttributedString)` はブロック要素を視覚化できずフラットになるため採用しない（実装時に判明）。Textile は WKWebView 用 HTML（`.html`）を返す。
+- 記法種別（`ContentFormat`）は**アクティブサーバーの `contentFormat`（登録時にユーザー指定）**を `RedmineServerContext` 経由で呼び出し側が供給する。チケット/Wiki 個別 JSON には通常含まれないため API 由来の判定には依存しない。値が未設定/不明な場合のみプレーン整形（`.attributed`）へフォールバック。
+- リンククリックのナビゲーションイベントを呼び出し側へ通知（要件 4.2、Textile=WKWebView 経路）。
+- **ライト/ダークモード追従（要件 5.3）**: 経路で追従方式が異なる。
+  - **Markdown**: MarkdownUI が SwiftUI 環境（`colorScheme`）で**自動追従**するため、`render` の出力（生テキスト）はテーマ非依存。
+  - **Textile**: WKWebView へ注入する CSS をテーマで切替えるため、テーマ変更時の**明示的な再 `render` が必要**。
+  - ViewModel が `colorScheme` の変化を観測し、開いている全タブ/Wiki に対し両 ViewModel へファンアウトして再 `render` する（`AppCoordinator.applyTheme`）。Markdown 側の再 render は実質ノーオペだが、片側のみ追従する不整合を防ぐため同一トリガーで両経路を回す。
 
 **依存関係**
-- External: WebKit `WKWebView`（Textile 経路, P1）
+- External: MarkdownUI（swift-markdown-ui, Markdown 経路の View 描画）, WebKit `WKWebView`（Textile 経路, P1）
 
 **Contracts**: Service [x]
 
@@ -535,19 +545,20 @@ protocol ContentRenderer {
 }
 
 enum RenderedContent {
-    case attributed(AttributedString)        // Markdown ネイティブ
+    case markdown(String)                    // 生 Markdown -> View 層で MarkdownUI 描画
+    case attributed(AttributedString)        // プレーン整形フォールバック
     case html(String)                        // Textile -> WKWebView
 }
 ```
 - Preconditions: `format` はアクティブサーバーの `contentFormat`（登録時にユーザー指定）から供給済み。
-- Postconditions: Markdown は `attributed`、Textile は `html` を返す。同一入力でも `theme` が変われば結果は対応するテーマで再生成される。
-- Invariants: 未対応/不明記法はプレーン整形にフォールバック。
+- Postconditions: Markdown は `.markdown`（生テキスト、テーマ非依存）、Textile は `.html`（テーマ別 CSS 込み）を返す。
+- Invariants: 未対応/不明記法はプレーン整形（`.attributed`）にフォールバック。
 
 **実装メモ**
-- Integration: `MarkdownRenderer`（swift-markdown-ui）/ `TextileRenderer`（WKWebView + JS 変換 + ダークモード CSS）の 2 実装。
-- Theme: テーマ変更観測→開いているコンテンツの再描画は ViewModel の明示タスクとして切り出す（タスク生成フェーズで独立タスク化）。Markdown は環境カラー、Textile は注入する CSS をテーマに応じて切替。
+- Integration: `MarkdownRenderer`（生 Markdown を `.markdown` で渡す）+ View 層の MarkdownUI `Markdown` ビュー / `TextileRenderer`（WKWebView + ローカル変換 + ダークモード CSS）の 2 経路。
+- Theme: テーマ変更観測→開いているコンテンツの再描画は ViewModel/Coordinator の責務（`AppCoordinator.applyTheme` が両 VM へファンアウト）。Markdown は環境追従、Textile は注入 CSS をテーマで切替。
 - Validation: WKWebView のリンクは `decidePolicyFor` で捕捉しナビゲーション通知。
-- Risks: Textile→HTML 変換 JS の選定とテーマ CSS は実機検証（`research.md` Follow-up）。
+- Risks: Markdown のリッチ描画品質は MarkdownUI 既定テーマ（環境追従）に依存。Textile→HTML 変換とテーマ CSS は実機検証。
 
 ### Features（ViewModel）
 

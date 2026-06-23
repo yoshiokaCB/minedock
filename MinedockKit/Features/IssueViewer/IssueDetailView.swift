@@ -1,4 +1,5 @@
 import SwiftUI
+import MarkdownUI
 
 /// チケット詳細の表示（要件 3.1, 3.2, 3.4）。
 ///
@@ -77,13 +78,18 @@ struct IssueDetailView: View {
     }()
 }
 
-/// レンダリング結果（`.attributed`/`.html`）に応じた本文 1 ブロックの描画。
+/// レンダリング結果（`.markdown`/`.attributed`/`.html`）に応じた本文 1 ブロックの描画。
 struct RenderedBodyView: View {
     let renderedBody: RenderedBody
 
     @ViewBuilder
     var body: some View {
         switch renderedBody.content {
+        case .markdown(let text):
+            // MarkdownUI で見出し/箇条書き/コード/引用/表などを本格描画（テーマは環境追従）。
+            Markdown(text)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .attributed(let attributed):
             Text(attributed)
                 .textSelection(.enabled)

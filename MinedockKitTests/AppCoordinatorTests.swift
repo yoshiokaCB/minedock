@@ -51,8 +51,11 @@ final class AppCoordinatorTests: XCTestCase {
 
     // MARK: - 9.3 テーマ追従（両経路を同一トリガで再描画）
 
-    /// `applyTheme(.dark)` 一回で IssueViewModel(Markdown/.attributed) と
-    /// WikiViewModel(Textile/.html) の両方が再描画されることを、出力の変化で検証する。
+    /// `applyTheme(.dark)` 一回で IssueViewModel(Markdown) と WikiViewModel(Textile) の
+    /// 両方が再描画（render 再呼び出し）されることを、レンダラ呼び出しの記録で検証する。
+    ///
+    /// Markdown は出力（生テキスト）がテーマ非依存で描画側が colorScheme 追従するため、
+    /// 出力の変化ではなく「両経路が新テーマで再 render される」ことをもって追従を担保する。
     func test_applyTheme_reRendersBothMarkdownAndTextilePaths() async {
         let service = StubAppRedmineService()
         service.issueDetailResults[1] = .success(
@@ -62,38 +65,39 @@ final class AppCoordinatorTests: XCTestCase {
             WikiPage(title: "Home", text: "body", updatedOn: nil, author: nil)
         )
 
-        let coordinator = makeCoordinator(
-            redmineService: service,
-            contentRenderer: CompositeContentRenderer()
-        )
+        let recorder = RecordingContentRenderer()
+        let coordinator = makeCoordinator(redmineService: service, contentRenderer: recorder)
 
-        // Issue は Markdown(.attributed)、Wiki は Textile(.html) を経路にする。
+        // Issue は Markdown、Wiki は Textile を経路にする。
         coordinator.issueViewModel.activate(context: makeContext(format: .markdown))
         coordinator.wikiViewModel.activate(context: makeContext(format: .textile))
 
         await coordinator.issueViewModel.openIssue(1)
         await coordinator.wikiViewModel.load(projectId: "p", title: "Home")
 
-        guard case .attributed(let lightAttr)? = coordinator.issueViewModel.activeTab?.renderedDescription?.content else {
-            return XCTFail("Issue は .attributed を出力するべき")
+        // Issue は .markdown、Wiki は .html を出力する。
+        guard case .markdown? = coordinator.issueViewModel.activeTab?.renderedDescription?.content else {
+            return XCTFail("Issue は .markdown を出力するべき")
         }
-        guard case .html(let lightHTML) = coordinator.wikiViewModel.state.value?.renderedBody.content else {
+        guard case .html? = coordinator.wikiViewModel.state.value?.renderedBody.content else {
             return XCTFail("Wiki は .html を出力するべき")
         }
+
+        let baseline = recorder.calls.count
 
         // 同一トリガ（コーディネータの applyTheme）で両経路を再描画する。
         coordinator.applyTheme(.dark)
 
-        guard case .attributed(let darkAttr)? = coordinator.issueViewModel.activeTab?.renderedDescription?.content else {
-            return XCTFail("Issue は再描画後も .attributed を出力するべき")
-        }
-        guard case .html(let darkHTML) = coordinator.wikiViewModel.state.value?.renderedBody.content else {
-            return XCTFail("Wiki は再描画後も .html を出力するべき")
-        }
-
+        let newCalls = recorder.calls.suffix(from: baseline)
         XCTAssertEqual(coordinator.theme, .dark)
-        XCTAssertNotEqual(lightAttr, darkAttr, "Markdown(.attributed) がテーマ変更で再描画されていない")
-        XCTAssertNotEqual(lightHTML, darkHTML, "Textile(.html) がテーマ変更で再描画されていない")
+        XCTAssertTrue(
+            newCalls.contains { $0.format == .markdown && $0.theme == .dark },
+            "Markdown 経路が新テーマで再 render されるべき"
+        )
+        XCTAssertTrue(
+            newCalls.contains { $0.format == .textile && $0.theme == .dark },
+            "Textile 経路が新テーマで再 render されるべき"
+        )
     }
 
     func test_applyTheme_sameThemeIsNoOp() {
@@ -131,6 +135,37 @@ final class AppCoordinatorTests: XCTestCase {
         if case .loaded = coordinator.treeViewModel.projectsState {} else {
             XCTFail("サーバー選択でツリーが活性化（loaded）されるべき")
         }
+    }
+
+    // MARK: - 2.2 / 3.1 / 4.1 ツリー選択 → 中央ペインで開く
+
+    /// ツリーのチケット選択（`openIssue`）が中央ペインにタブを開き詳細を読み込むこと。
+    func test_openIssue_opensTabInCenter() async {
+        let service = StubAppRedmineService()
+        service.issueDetailResults[42] = .success(
+            Issue(id: 42, subject: "Bug", description: "d", journals: [])
+        )
+        let coordinator = makeCoordinator(redmineService: service)
+        coordinator.activate(context: makeContext(format: .markdown))
+
+        await coordinator.openIssue(42)
+
+        XCTAssertEqual(coordinator.issueViewModel.openTabs.count, 1)
+        XCTAssertEqual(coordinator.issueViewModel.activeTab?.id, 42)
+    }
+
+    /// ツリーの Wiki 選択（`openWiki`）が中央ペインに該当ページを読み込むこと。
+    func test_openWiki_loadsPageInCenter() async {
+        let service = StubAppRedmineService()
+        service.wikiPageResults["Home"] = .success(
+            WikiPage(title: "Home", text: "body", updatedOn: nil, author: nil)
+        )
+        let coordinator = makeCoordinator(redmineService: service)
+        coordinator.activate(context: makeContext(format: .markdown))
+
+        await coordinator.openWiki(projectIdentifier: "proj", title: "Home")
+
+        XCTAssertEqual(coordinator.wikiViewModel.state.value?.page.title, "Home")
     }
 
     // MARK: - 5.4 ショートカットアクション
