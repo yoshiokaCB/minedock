@@ -8,6 +8,13 @@ enum IssueInclude: String, CaseIterable {
     case relations
 }
 
+/// Redmine API へ送る HTTP メソッド。
+enum HTTPMethod: String, Equatable {
+    case get = "GET"
+    case post = "POST"
+    case put = "PUT"
+}
+
 /// Redmine REST への認証付きアクセス・ページネーション・デコードを集約する actor（タスク 3.1）。
 ///
 /// `X-Redmine-API-Key` をヘッダーで注入し、認証情報をクエリ文字列へ露出させない。
@@ -17,11 +24,13 @@ actor RedmineAPIClient {
     private let context: RedmineServerContext
     private let session: URLSession
     private let decoder: JSONDecoder
+    private let encoder: JSONEncoder
 
     init(context: RedmineServerContext, session: URLSession) {
         self.context = context
         self.session = session
         self.decoder = JSONDecoder()
+        self.encoder = JSONEncoder()
     }
 
     // MARK: - エンドポイント
@@ -60,6 +69,41 @@ actor RedmineAPIClient {
         return response.issue
     }
 
+    /// 説明編集・コメント追加用にチケットを更新する（`PUT /issues/{id}.json`）。
+    func updateIssue(id: Int, fields: IssueUpdateRequestDTO) async throws {
+        let request = try makeRequest(
+            path: "/issues/\(id).json",
+            method: .put,
+            body: fields
+        )
+        try await sendNoContent(request)
+    }
+
+    /// コメントを更新する（`PUT /journals/{id}.json`）。
+    ///
+    /// Redmine では空 notes がジャーナル削除相当の挙動になりうるため、
+    /// 呼び出し側はトリム後非空の本文だけを渡す。防御的に空文字は送信せず
+    /// validation エラーとして扱う。
+    func updateJournal(id: Int, notes: String) async throws {
+        guard !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw AppError.validation("コメント本文を入力してください")
+        }
+
+        let request = try makeRequest(
+            path: "/journals/\(id).json",
+            method: .put,
+            body: JournalUpdateRequestDTO(notes: notes)
+        )
+        try await sendNoContent(request, unsupportedStatusCodes: [404, 405, 406])
+    }
+
+    /// チケットを新規作成する（`POST /issues.json`）。
+    func createIssue(_ draft: IssueCreateRequestDTO) async throws -> IssueDTO {
+        let request = try makeRequest(path: "/issues.json", method: .post, body: draft)
+        let response: IssueResponseDTO = try await send(request)
+        return response.issue
+    }
+
     /// プロジェクトの Wiki ページ一覧を取得する。
     func wikiIndex(projectId: String) async throws -> [WikiPageSummaryDTO] {
         let request = try makeRequest(path: "/projects/\(projectId)/wiki/index.json")
@@ -88,6 +132,13 @@ actor RedmineAPIClient {
         return response.issueStatuses
     }
 
+    /// チケット優先度一覧を取得する。
+    func issuePriorities() async throws -> [IssuePriorityDTO] {
+        let request = try makeRequest(path: "/enumerations/issue_priorities.json")
+        let response: IssuePrioritiesResponseDTO = try await send(request)
+        return response.issuePriorities
+    }
+
     /// プロジェクトのメンバーシップ一覧を取得する。
     func memberships(projectId: String) async throws -> [MembershipDTO] {
         struct Response: Decodable { let memberships: [MembershipDTO] }
@@ -99,9 +150,26 @@ actor RedmineAPIClient {
         return response.memberships
     }
 
+    /// プロジェクトで利用可能なトラッカー一覧を取得する。
+    func projectTrackers(projectId: String) async throws -> [TrackerDTO] {
+        let request = try makeRequest(
+            path: "/projects/\(projectId).json",
+            queryItems: [URLQueryItem(name: "include", value: "trackers")]
+        )
+        let response: ProjectTrackersResponseDTO = try await send(request)
+        return response.project.trackers ?? []
+    }
+
     // MARK: - リクエスト構築
 
-    private func makeRequest(path: String, queryItems: [URLQueryItem] = []) throws -> URLRequest {
+    // `Data` も `Encodable` に適合するため、ボディ引数のラベルを generic 版と分けて
+    // オーバーロード解決が generic 版へ再帰的に落ちる事故（無限再帰 → SIGKILL）を防ぐ。
+    func makeRequest(
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        method: HTTPMethod = .get,
+        rawBody: Data? = nil
+    ) throws -> URLRequest {
         guard var components = URLComponents(
             url: context.baseURL.appendingPathComponent(path),
             resolvingAgainstBaseURL: false
@@ -116,11 +184,25 @@ actor RedmineAPIClient {
         }
 
         var request = URLRequest(url: url)
-        request.httpMethod = "GET"
+        request.httpMethod = method.rawValue
+        request.httpBody = rawBody
         // 認証情報はヘッダーのみ。クエリ文字列には載せない（不変条件）。
         request.setValue(context.apiKey, forHTTPHeaderField: "X-Redmine-API-Key")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if rawBody != nil {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         return request
+    }
+
+    func makeRequest<Body: Encodable>(
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        method: HTTPMethod,
+        body: Body
+    ) throws -> URLRequest {
+        let data = try encoder.encode(body)
+        return try makeRequest(path: path, queryItems: queryItems, method: method, rawBody: data)
     }
 
     private func pageQuery(_ page: PageRequest) -> [URLQueryItem] {
@@ -158,6 +240,17 @@ actor RedmineAPIClient {
         }
     }
 
+    func sendNoContent(
+        _ request: URLRequest,
+        unsupportedStatusCodes: Set<Int> = []
+    ) async throws {
+        _ = try await fetch(
+            request,
+            successStatusCodes: 204..<205,
+            unsupportedStatusCodes: unsupportedStatusCodes
+        )
+    }
+
     private func sendPaged<Item: Decodable>(
         _ request: URLRequest,
         itemsKey: String,
@@ -185,7 +278,11 @@ actor RedmineAPIClient {
     }
 
     /// HTTP 通信を実行し、ステータスコードを `AppError` へ正規化する。
-    private func fetch(_ request: URLRequest) async throws -> Data {
+    private func fetch(
+        _ request: URLRequest,
+        successStatusCodes: Range<Int> = 200..<300,
+        unsupportedStatusCodes: Set<Int> = []
+    ) async throws -> Data {
         let data: Data
         let response: URLResponse
         do {
@@ -201,8 +298,10 @@ actor RedmineAPIClient {
         }
 
         switch http.statusCode {
-        case 200..<300:
+        case let status where successStatusCodes.contains(status):
             return data
+        case let status where unsupportedStatusCodes.contains(status):
+            throw AppError.unsupported("この Redmine サーバーはコメント編集に対応していません")
         case 401, 403:
             throw AppError.unauthorized
         case 404:

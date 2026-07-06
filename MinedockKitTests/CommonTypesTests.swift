@@ -14,6 +14,8 @@ final class CommonTypesTests: XCTestCase {
     func testAppErrorAssociatedValuesParticipateInEquality() {
         XCTAssertEqual(AppError.validation("bad"), AppError.validation("bad"))
         XCTAssertNotEqual(AppError.validation("bad"), AppError.validation("other"))
+        XCTAssertEqual(AppError.unsupported("old server"), AppError.unsupported("old server"))
+        XCTAssertNotEqual(AppError.unsupported("old server"), AppError.unsupported("other"))
         XCTAssertEqual(AppError.server(500), AppError.server(500))
         XCTAssertNotEqual(AppError.server(500), AppError.server(503))
     }
@@ -48,5 +50,37 @@ final class CommonTypesTests: XCTestCase {
         XCTAssertNotEqual(LoadState<Int>.loaded(1), LoadState<Int>.loaded(2))
         XCTAssertEqual(LoadState<Int>.error(.notFound), LoadState<Int>.error(.notFound))
         XCTAssertNotEqual(LoadState<Int>.idle, LoadState<Int>.loading)
+    }
+
+    // MARK: - SaveState
+
+    func testSaveStateSavingTransitionRejectsReentry() {
+        var state = SaveState.idle
+
+        XCTAssertTrue(state.beginSaving())
+        XCTAssertEqual(state, .saving)
+        XCTAssertTrue(state.isSaving)
+        XCTAssertFalse(state.beginSaving())
+        XCTAssertEqual(state, .saving)
+    }
+
+    func testSaveStateCanRecoverFromFailureByRetrying() {
+        var state = SaveState.saving
+
+        state.fail(.network("timeout"))
+
+        XCTAssertEqual(state.error, .network("timeout"))
+        XCTAssertFalse(state.isSaving)
+        XCTAssertTrue(state.beginSaving())
+        XCTAssertEqual(state, .saving)
+    }
+
+    func testSaveStateFinishReturnsToIdle() {
+        var state = SaveState.saving
+
+        state.finishSaving()
+
+        XCTAssertEqual(state, .idle)
+        XCTAssertNil(state.error)
     }
 }

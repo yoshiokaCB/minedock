@@ -109,12 +109,36 @@ struct IssueDTO: Decodable, Equatable {
     let assignedTo: RedmineNamedReferenceDTO?
     let priority: RedmineNamedReferenceDTO?
     let dueDate: String?
+    let updatedOn: String?
     let journals: [JournalDTO]?
+
+    init(
+        id: Int,
+        subject: String?,
+        description: String?,
+        status: RedmineNamedReferenceDTO?,
+        assignedTo: RedmineNamedReferenceDTO?,
+        priority: RedmineNamedReferenceDTO?,
+        dueDate: String?,
+        updatedOn: String? = nil,
+        journals: [JournalDTO]?
+    ) {
+        self.id = id
+        self.subject = subject
+        self.description = description
+        self.status = status
+        self.assignedTo = assignedTo
+        self.priority = priority
+        self.dueDate = dueDate
+        self.updatedOn = updatedOn
+        self.journals = journals
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, subject, description, status, priority, journals
         case assignedTo = "assigned_to"
         case dueDate = "due_date"
+        case updatedOn = "updated_on"
     }
 }
 
@@ -123,11 +147,134 @@ struct JournalDTO: Decodable, Equatable {
     let user: RedmineNamedReferenceDTO?
     let notes: String?
     let createdOn: String?
+    let updatedOn: String?
+
+    init(
+        id: Int,
+        user: RedmineNamedReferenceDTO?,
+        notes: String?,
+        createdOn: String?,
+        updatedOn: String? = nil
+    ) {
+        self.id = id
+        self.user = user
+        self.notes = notes
+        self.createdOn = createdOn
+        self.updatedOn = updatedOn
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, user, notes
         case createdOn = "created_on"
+        case updatedOn = "updated_on"
     }
+}
+
+// MARK: - チケット編集/作成リクエスト
+
+struct IssueUpdateRequestDTO: Encodable, Equatable {
+    let issue: IssueUpdateFieldsDTO
+
+    init(description: String? = nil, notes: String? = nil) {
+        self.issue = IssueUpdateFieldsDTO(description: description, notes: notes)
+    }
+}
+
+struct IssueUpdateFieldsDTO: Encodable, Equatable {
+    let description: String?
+    let notes: String?
+}
+
+struct JournalUpdateRequestDTO: Encodable, Equatable {
+    let journal: JournalUpdateFieldsDTO
+
+    init(notes: String) {
+        self.journal = JournalUpdateFieldsDTO(notes: notes)
+    }
+}
+
+struct JournalUpdateFieldsDTO: Encodable, Equatable {
+    let notes: String
+}
+
+struct IssueCreateRequestDTO: Encodable, Equatable {
+    let issue: IssueCreateFieldsDTO
+
+    init(
+        projectIdentifier: String,
+        subject: String,
+        description: String? = nil,
+        trackerId: Int? = nil,
+        priorityId: Int? = nil
+    ) {
+        self.issue = IssueCreateFieldsDTO(
+            projectId: projectIdentifier,
+            subject: subject,
+            description: description,
+            trackerId: trackerId,
+            priorityId: priorityId
+        )
+    }
+
+    init(draft: IssueDraft) {
+        self.init(
+            projectIdentifier: draft.projectIdentifier,
+            subject: draft.subject,
+            description: draft.description.isEmpty ? nil : draft.description,
+            trackerId: draft.trackerId,
+            priorityId: draft.priorityId
+        )
+    }
+}
+
+struct IssueCreateFieldsDTO: Encodable, Equatable {
+    let projectId: String
+    let subject: String
+    let description: String?
+    let trackerId: Int?
+    let priorityId: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case projectId = "project_id"
+        case subject
+        case description
+        case trackerId = "tracker_id"
+        case priorityId = "priority_id"
+    }
+}
+
+// MARK: - 作成フォームメタデータ
+
+struct IssuePrioritiesResponseDTO: Decodable {
+    let issuePriorities: [IssuePriorityDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case issuePriorities = "issue_priorities"
+    }
+}
+
+struct IssuePriorityDTO: Decodable, Equatable {
+    let id: Int
+    let name: String?
+    let isDefault: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case isDefault = "is_default"
+    }
+}
+
+struct ProjectTrackersResponseDTO: Decodable {
+    let project: ProjectTrackersDTO
+}
+
+struct ProjectTrackersDTO: Decodable, Equatable {
+    let trackers: [TrackerDTO]?
+}
+
+struct TrackerDTO: Decodable, Equatable {
+    let id: Int
+    let name: String?
 }
 
 // MARK: - チケットステータス

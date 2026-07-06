@@ -16,6 +16,27 @@ final class MockURLProtocol: URLProtocol {
         recordedRequests = []
     }
 
+    /// リクエストボディを取り出す。
+    ///
+    /// URLSession は送信時に `httpBody` を `httpBodyStream` へ変換するため、
+    /// URLProtocol へ届いたリクエストではストリームを読み出して復元する必要がある。
+    static func bodyData(of request: URLRequest) -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        let bufferSize = 4096
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
+        defer { buffer.deallocate() }
+        while stream.hasBytesAvailable {
+            let count = stream.read(buffer, maxLength: bufferSize)
+            guard count > 0 else { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
+
     /// テスト用 URLSession を生成する。
     static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral

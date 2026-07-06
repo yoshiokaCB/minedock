@@ -37,6 +37,25 @@ struct AppShellView: View {
             focusedPane = requested
             coordinator.requestedFocus = nil
         }
+        .sheet(isPresented: composerPresentedBinding) {
+            if let composer = coordinator.composer {
+                IssueComposerView(viewModel: composer)
+            }
+        }
+        .confirmationDialog(
+            "未保存の変更があります",
+            isPresented: pendingDiscardPresentedBinding,
+            presenting: coordinator.pendingDiscard
+        ) { _ in
+            Button("破棄", role: .destructive) {
+                coordinator.confirmPendingDiscard()
+            }
+            Button("キャンセル", role: .cancel) {
+                coordinator.cancelPendingDiscard()
+            }
+        } message: { pending in
+            Text(pending.message)
+        }
     }
 
     // MARK: - 左ペイン
@@ -52,6 +71,9 @@ struct AppShellView: View {
                 },
                 onOpenWiki: { projectIdentifier, title in
                     Task { await coordinator.openWiki(projectIdentifier: projectIdentifier, title: title) }
+                },
+                onCreateIssue: { project in
+                    coordinator.presentIssueComposer(project: project)
                 }
             )
             Divider()
@@ -74,9 +96,40 @@ struct AppShellView: View {
         // それらを直接 @ObservedObject する専用ビューへ委譲する（コーディネータ経由だと監視されない）。
         CenterContentView(
             issueViewModel: coordinator.issueViewModel,
-            wikiViewModel: coordinator.wikiViewModel
+            wikiViewModel: coordinator.wikiViewModel,
+            onRequestCloseTab: { id in
+                coordinator.requestCloseTab(id)
+            },
+            onCancelDescriptionEdit: { tabId in
+                coordinator.requestCancelDescriptionEdit(tabId: tabId)
+            },
+            onCancelCommentEdit: { tabId in
+                coordinator.requestCancelCommentEdit(tabId: tabId)
+            }
         )
         .focused($focusedPane, equals: .content)
+    }
+
+    private var composerPresentedBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.composer != nil },
+            set: { isPresented in
+                if !isPresented {
+                    coordinator.requestDismissComposer()
+                }
+            }
+        )
+    }
+
+    private var pendingDiscardPresentedBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.pendingDiscard != nil },
+            set: { isPresented in
+                if !isPresented {
+                    coordinator.cancelPendingDiscard()
+                }
+            }
+        )
     }
 }
 
@@ -87,14 +140,25 @@ struct AppShellView: View {
 private struct CenterContentView: View {
     @ObservedObject var issueViewModel: IssueViewModel
     @ObservedObject var wikiViewModel: WikiViewModel
+    let onRequestCloseTab: (IssueTab.ID) -> Void
+    let onCancelDescriptionEdit: (IssueTab.ID) -> Void
+    let onCancelCommentEdit: (IssueTab.ID) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             if !issueViewModel.openTabs.isEmpty {
-                IssueTabBarView(viewModel: issueViewModel)
+                IssueTabBarView(
+                    viewModel: issueViewModel,
+                    onRequestCloseTab: onRequestCloseTab
+                )
                 Divider()
                 if let tab = issueViewModel.activeTab {
-                    IssueDetailView(tab: tab, viewModel: issueViewModel)
+                    IssueDetailView(
+                        tab: tab,
+                        viewModel: issueViewModel,
+                        onCancelDescriptionEdit: onCancelDescriptionEdit,
+                        onCancelCommentEdit: onCancelCommentEdit
+                    )
                 } else {
                     placeholder
                 }

@@ -44,9 +44,11 @@ final class RedmineMapperTests: XCTestCase {
             assignedTo: RedmineNamedReferenceDTO(id: 7, name: "Alice"),
             priority: RedmineNamedReferenceDTO(id: 4, name: "High"),
             dueDate: "2024-03-01",
+            updatedOn: "2024-02-02T10:00:00Z",
             journals: [
                 JournalDTO(id: 1, user: RedmineNamedReferenceDTO(id: 7, name: "Alice"),
-                           notes: "comment", createdOn: "2024-02-01T10:00:00Z")
+                           notes: "comment", createdOn: "2024-02-01T10:00:00Z",
+                           updatedOn: "2024-02-01T11:00:00Z")
             ]
         )
 
@@ -58,9 +60,11 @@ final class RedmineMapperTests: XCTestCase {
         XCTAssertEqual(issue.assignedTo?.name, "Alice")
         XCTAssertEqual(issue.priorityName, "High")
         XCTAssertNotNil(issue.dueDate)
+        XCTAssertNotNil(issue.updatedOn)
         XCTAssertEqual(issue.journals.count, 1)
         XCTAssertEqual(issue.journals.first?.notes, "comment")
         XCTAssertNotNil(issue.journals.first?.createdOn)
+        XCTAssertNotNil(issue.journals.first?.updatedOn)
     }
 
     func testIssueMappingToleratesMissingFields() {
@@ -78,7 +82,59 @@ final class RedmineMapperTests: XCTestCase {
         XCTAssertNil(issue.assignedTo)
         XCTAssertNil(issue.priorityName)
         XCTAssertNil(issue.dueDate)
+        XCTAssertNil(issue.updatedOn)
         XCTAssertTrue(issue.journals.isEmpty)
+    }
+
+    func testCreationMetadataMappingToleratesMissingNames() {
+        let metadata = RedmineMapper.creationMetadata(
+            trackers: [TrackerDTO(id: 1, name: nil)],
+            priorities: [
+                IssuePriorityDTO(id: 2, name: "Normal", isDefault: true),
+                IssuePriorityDTO(id: 3, name: nil, isDefault: nil)
+            ]
+        )
+
+        XCTAssertEqual(metadata.trackers, [Tracker(id: 1, name: "")])
+        XCTAssertEqual(metadata.priorities[0], IssuePriority(id: 2, name: "Normal", isDefault: true))
+        XCTAssertEqual(metadata.priorities[1], IssuePriority(id: 3, name: "", isDefault: false))
+    }
+
+    // MARK: - リクエスト DTO
+
+    func testIssueUpdateRequestOmitsNilFields() throws {
+        let request = IssueUpdateRequestDTO(description: "updated")
+        let object = try encodeJSONObject(request)
+        let issue = try XCTUnwrap(object["issue"] as? [String: Any])
+
+        XCTAssertEqual(issue["description"] as? String, "updated")
+        XCTAssertNil(issue["notes"])
+    }
+
+    func testJournalUpdateRequestEncodesNotes() throws {
+        let request = JournalUpdateRequestDTO(notes: "fixed typo")
+        let object = try encodeJSONObject(request)
+        let journal = try XCTUnwrap(object["journal"] as? [String: Any])
+
+        XCTAssertEqual(journal["notes"] as? String, "fixed typo")
+    }
+
+    func testIssueCreateRequestUsesRedmineKeysAndOmitsNilFields() throws {
+        let request = IssueCreateRequestDTO(
+            projectIdentifier: "alpha",
+            subject: "New issue",
+            description: nil,
+            trackerId: 1,
+            priorityId: nil
+        )
+        let object = try encodeJSONObject(request)
+        let issue = try XCTUnwrap(object["issue"] as? [String: Any])
+
+        XCTAssertEqual(issue["project_id"] as? String, "alpha")
+        XCTAssertEqual(issue["subject"] as? String, "New issue")
+        XCTAssertEqual(issue["tracker_id"] as? Int, 1)
+        XCTAssertNil(issue["description"])
+        XCTAssertNil(issue["priority_id"])
     }
 
     // MARK: - Wiki
@@ -136,5 +192,10 @@ final class RedmineMapperTests: XCTestCase {
         XCTAssertTrue(metadata.statuses[1].isClosed)
         XCTAssertEqual(metadata.assignees.map(\.id), [7, 8])
         XCTAssertEqual(metadata.priorities, ["Low", "High"])
+    }
+
+    private func encodeJSONObject<T: Encodable>(_ value: T) throws -> [String: Any] {
+        let data = try JSONEncoder().encode(value)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 }

@@ -8,11 +8,13 @@ struct Journal: Identifiable, Equatable {
     let author: User?
     let notes: String
     let createdOn: Date?
+    let updatedOn: Date?
 
-    init(id: Int, author: User?, notes: String, createdOn: Date?) {
+    init(id: Int, author: User?, notes: String, createdOn: Date?, updatedOn: Date? = nil) {
         self.id = id
         self.author = author
         self.notes = notes
         self.createdOn = createdOn
+        self.updatedOn = updatedOn
     }
 }

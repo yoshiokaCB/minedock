@@ -24,9 +24,21 @@ final class IssueTab: Identifiable, ObservableObject {
     @Published fileprivate(set) var renderedDescription: RenderedBody?
     /// レンダリング済みのコメント本文（取得順）。
     @Published fileprivate(set) var renderedComments: [RenderedBody] = []
+    /// 説明編集セッション（編集中のみ保持）。
+    @Published fileprivate(set) var descriptionEdit: DescriptionEditSession?
+    /// コメント追加セッション（詳細取得後に常設）。
+    @Published fileprivate(set) var commentCompose: CommentComposeSession?
+    /// コメント編集セッション（同時 1 件のみ保持）。
+    @Published fileprivate(set) var commentEdit: CommentEditSession?
 
     init(id: Int) {
         self.id = id
+    }
+
+    var hasUnsavedChanges: Bool {
+        (descriptionEdit?.hasUnsavedChanges ?? false)
+            || (commentCompose?.hasUnsavedChanges ?? false)
+            || (commentEdit?.hasUnsavedChanges ?? false)
     }
 }
 
@@ -82,6 +94,10 @@ final class IssueViewModel: ObservableObject {
         return openTabs.first { $0.id == activeTabId }
     }
 
+    var hasUnsavedChanges: Bool {
+        openTabs.contains { $0.hasUnsavedChanges }
+    }
+
     // MARK: - 3.1 / 3.2 / 3.4 チケット詳細表示と本文レンダリング
 
     /// チケットを開く。既存タブがあれば再利用し、無ければ追加して詳細を取得する（要件 3.3）。
@@ -131,6 +147,7 @@ final class IssueViewModel: ObservableObject {
         let result = await redmineService.loadIssueDetail(context, id: tab.id)
         switch result {
         case .success(let issue):
+            configureCommentComposeIfNeeded(for: issue, in: tab)
             renderBodies(of: issue, into: tab)
             tab.detailState = .loaded(issue)
         case .failure(let error):
@@ -154,6 +171,90 @@ final class IssueViewModel: ObservableObject {
                 content: contentRenderer.render(journal.notes, format: format, theme: theme)
             )
         }
+    }
+
+    // MARK: - Issue editing
+
+    func beginDescriptionEdit(tabId: IssueTab.ID) {
+        guard
+            let context,
+            let tab = openTabs.first(where: { $0.id == tabId }),
+            let issue = tab.detailState.value
+        else { return }
+        guard tab.descriptionEdit == nil else { return }
+
+        let session = DescriptionEditSession(
+            issue: issue,
+            context: context,
+            service: redmineService
+        )
+        session.onSaved = { [weak self, weak tab] issue in
+            guard let self, let tab else { return }
+            self.applySavedIssue(issue, to: tab)
+            tab.descriptionEdit = nil
+        }
+        tab.descriptionEdit = session
+    }
+
+    func cancelDescriptionEdit(tabId: IssueTab.ID) {
+        guard let tab = openTabs.first(where: { $0.id == tabId }) else { return }
+        tab.descriptionEdit = nil
+    }
+
+    func beginCommentEdit(tabId: IssueTab.ID, journalId: Int) {
+        guard
+            let context,
+            let tab = openTabs.first(where: { $0.id == tabId }),
+            let issue = tab.detailState.value,
+            let journal = issue.journals.first(where: { $0.id == journalId })
+        else { return }
+
+        let session = CommentEditSession(
+            issueId: issue.id,
+            journal: journal,
+            context: context,
+            service: redmineService
+        )
+        session.onSaved = { [weak self, weak tab] issue in
+            guard let self, let tab else { return }
+            self.applySavedIssue(issue, to: tab)
+            tab.commentEdit = nil
+        }
+        tab.commentEdit = session
+    }
+
+    func cancelCommentEdit(tabId: IssueTab.ID) {
+        guard let tab = openTabs.first(where: { $0.id == tabId }) else { return }
+        tab.commentEdit = nil
+    }
+
+    func discardAllEditingSessions() {
+        for tab in openTabs {
+            tab.descriptionEdit = nil
+            tab.commentEdit = nil
+            tab.commentCompose?.discardDraft()
+        }
+    }
+
+    private func configureCommentComposeIfNeeded(for issue: Issue, in tab: IssueTab) {
+        guard let context else { return }
+        guard tab.commentCompose == nil else { return }
+        let session = CommentComposeSession(
+            issueId: issue.id,
+            context: context,
+            service: redmineService
+        )
+        session.onSaved = { [weak self, weak tab] issue in
+            guard let self, let tab else { return }
+            self.applySavedIssue(issue, to: tab)
+        }
+        tab.commentCompose = session
+    }
+
+    private func applySavedIssue(_ issue: Issue, to tab: IssueTab) {
+        configureCommentComposeIfNeeded(for: issue, in: tab)
+        renderBodies(of: issue, into: tab)
+        tab.detailState = .loaded(issue)
     }
 
     // MARK: - 3.5 サーバーサイドフィルタ

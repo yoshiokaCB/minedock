@@ -12,5 +12,9 @@ public struct RootView: View {
 
     public var body: some View {
         AppShellView(coordinator: coordinator)
+            .background(WindowDiscardGateInstaller(coordinator: coordinator))
+            .onAppear {
+                ApplicationTerminationRegistry.shared.coordinator = coordinator
+            }
     }
 }

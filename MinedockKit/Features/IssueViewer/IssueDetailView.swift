@@ -8,6 +8,8 @@ import MarkdownUI
 struct IssueDetailView: View {
     @ObservedObject var tab: IssueTab
     let viewModel: IssueViewModel
+    var onCancelDescriptionEdit: ((IssueTab.ID) -> Void)?
+    var onCancelCommentEdit: ((IssueTab.ID) -> Void)?
 
     var body: some View {
         switch tab.detailState {
@@ -27,20 +29,85 @@ struct IssueDetailView: View {
                 Text("#\(issue.id) \(issue.subject)").font(.title2).bold()
                 metadata(issue)
                 Divider()
-                if let body = tab.renderedDescription {
+                HStack {
+                    Text("説明").font(.headline)
+                    Spacer()
+                    if tab.descriptionEdit == nil {
+                        Button("編集") {
+                            viewModel.beginDescriptionEdit(tabId: tab.id)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                if let session = tab.descriptionEdit {
+                    DescriptionEditorView(session: session) {
+                        if let onCancelDescriptionEdit {
+                            onCancelDescriptionEdit(tab.id)
+                        } else {
+                            viewModel.cancelDescriptionEdit(tabId: tab.id)
+                        }
+                    }
+                } else if let body = tab.renderedDescription {
                     RenderedBodyView(renderedBody: body)
                 }
-                if !tab.renderedComments.isEmpty {
+                if !issue.journals.isEmpty {
                     Divider()
                     Text("コメント").font(.headline)
-                    ForEach(tab.renderedComments) { comment in
-                        RenderedBodyView(renderedBody: comment)
+                    ForEach(issue.journals) { journal in
+                        commentView(journal)
                     }
+                }
+                Divider()
+                if let session = tab.commentCompose {
+                    Text("コメントを追加").font(.headline)
+                    CommentComposeView(session: session)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
+    }
+
+    @ViewBuilder
+    private func commentView(_ journal: Journal) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                if let author = journal.author {
+                    Text(author.name)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let createdOn = journal.createdOn {
+                    Text(Self.dateFormatter.string(from: createdOn))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if tab.commentEdit?.journalId != journal.id {
+                    Button("編集") {
+                        viewModel.beginCommentEdit(tabId: tab.id, journalId: journal.id)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if let session = tab.commentEdit, session.journalId == journal.id {
+                CommentEditView(session: session) {
+                    if let onCancelCommentEdit {
+                        onCancelCommentEdit(tab.id)
+                    } else {
+                        viewModel.cancelCommentEdit(tabId: tab.id)
+                    }
+                }
+            } else if let rendered = renderedComment(for: journal) {
+                RenderedBodyView(renderedBody: rendered)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func renderedComment(for journal: Journal) -> RenderedBody? {
+        tab.renderedComments.first { $0.id == "journal/\(journal.id)" }
     }
 
     private func metadata(_ issue: Issue) -> some View {

@@ -10,6 +10,12 @@ protocol RedmineService {
     func loadProjects(_ ctx: RedmineServerContext) async -> Result<[Project], AppError>
     func loadIssues(_ ctx: RedmineServerContext, filter: IssueFilter, page: PageRequest) async -> Result<Page<Issue>, AppError>
     func loadIssueDetail(_ ctx: RedmineServerContext, id: Int) async -> Result<Issue, AppError>
+    func refreshIssueDetail(_ ctx: RedmineServerContext, id: Int) async -> Result<Issue, AppError>
+    func updateIssueDescription(_ ctx: RedmineServerContext, issueId: Int, description: String) async -> Result<Issue, AppError>
+    func addComment(_ ctx: RedmineServerContext, issueId: Int, notes: String) async -> Result<Issue, AppError>
+    func updateComment(_ ctx: RedmineServerContext, issueId: Int, journalId: Int, notes: String) async -> Result<Issue, AppError>
+    func createIssue(_ ctx: RedmineServerContext, draft: IssueDraft) async -> Result<Issue, AppError>
+    func loadIssueCreationMetadata(_ ctx: RedmineServerContext, projectIdentifier: String) async -> Result<IssueCreationMetadata, AppError>
     func loadWikiIndex(_ ctx: RedmineServerContext, projectId: String) async -> Result<[WikiPageSummary], AppError>
     func loadWikiPage(_ ctx: RedmineServerContext, projectId: String, title: String) async -> Result<WikiPage, AppError>
     func loadFilterMetadata(_ ctx: RedmineServerContext, projectId: String) async -> Result<IssueFilterMetadata, AppError>
@@ -136,12 +142,119 @@ actor DefaultRedmineService: RedmineService {
 
     func loadIssueDetail(_ ctx: RedmineServerContext, id: Int) async -> Result<Issue, AppError> {
         await switchContextIfNeeded(ctx)
-        let key = CacheKey(serverId: ctx.serverId, identifier: "issue/\(id)")
+        let key = issueDetailKey(ctx, id: id)
 
         if let cached = await cache.value(CodableIssue.self, key: key) {
             return .success(cached.issue)
         }
 
+        return await fetchAndCacheIssueDetail(ctx, id: id)
+    }
+
+    func refreshIssueDetail(_ ctx: RedmineServerContext, id: Int) async -> Result<Issue, AppError> {
+        await switchContextIfNeeded(ctx)
+        return await fetchAndCacheIssueDetail(ctx, id: id)
+    }
+
+    func updateIssueDescription(
+        _ ctx: RedmineServerContext,
+        issueId: Int,
+        description: String
+    ) async -> Result<Issue, AppError> {
+        await switchContextIfNeeded(ctx)
+        let client = clientFactory.makeClient(for: ctx)
+        do {
+            try await client.updateIssue(
+                id: issueId,
+                fields: IssueUpdateRequestDTO(description: description)
+            )
+        } catch {
+            return .failure(normalize(error))
+        }
+        return await invalidateAndRefreshIssueDetail(ctx, id: issueId)
+    }
+
+    func addComment(
+        _ ctx: RedmineServerContext,
+        issueId: Int,
+        notes: String
+    ) async -> Result<Issue, AppError> {
+        await switchContextIfNeeded(ctx)
+        let client = clientFactory.makeClient(for: ctx)
+        do {
+            try await client.updateIssue(id: issueId, fields: IssueUpdateRequestDTO(notes: notes))
+        } catch {
+            return .failure(normalize(error))
+        }
+        return await invalidateAndRefreshIssueDetail(ctx, id: issueId)
+    }
+
+    func updateComment(
+        _ ctx: RedmineServerContext,
+        issueId: Int,
+        journalId: Int,
+        notes: String
+    ) async -> Result<Issue, AppError> {
+        await switchContextIfNeeded(ctx)
+        let client = clientFactory.makeClient(for: ctx)
+        do {
+            try await client.updateJournal(id: journalId, notes: notes)
+        } catch {
+            return .failure(normalize(error))
+        }
+        return await invalidateAndRefreshIssueDetail(ctx, id: issueId)
+    }
+
+    func createIssue(
+        _ ctx: RedmineServerContext,
+        draft: IssueDraft
+    ) async -> Result<Issue, AppError> {
+        await switchContextIfNeeded(ctx)
+        let client = clientFactory.makeClient(for: ctx)
+        do {
+            let dto = try await client.createIssue(IssueCreateRequestDTO(draft: draft))
+            let domain = RedmineMapper.issue(from: dto)
+            await cache.invalidate(serverId: ctx.serverId, identifierPrefix: issuesIdentifierPrefix)
+            return .success(domain)
+        } catch {
+            return .failure(normalize(error))
+        }
+    }
+
+    func loadIssueCreationMetadata(
+        _ ctx: RedmineServerContext,
+        projectIdentifier: String
+    ) async -> Result<IssueCreationMetadata, AppError> {
+        await switchContextIfNeeded(ctx)
+        let key = CacheKey(
+            serverId: ctx.serverId,
+            identifier: "creation-meta/\(projectIdentifier)"
+        )
+
+        if let cached = await cache.value(IssueCreationMetadata.self, key: key) {
+            return .success(cached)
+        }
+
+        let client = clientFactory.makeClient(for: ctx)
+        do {
+            let priorities = try await client.issuePriorities()
+            let trackers = try await client.projectTrackers(projectId: projectIdentifier)
+            let metadata = RedmineMapper.creationMetadata(
+                trackers: trackers,
+                priorities: priorities
+            )
+            await cache.store(metadata, key: key, ttl: defaultTTL)
+            return .success(metadata)
+        } catch {
+            return .failure(normalize(error))
+        }
+    }
+
+    private func fetchAndCacheIssueDetail(
+        _ ctx: RedmineServerContext,
+        id: Int
+    ) async -> Result<Issue, AppError> {
+        let key = issueDetailKey(ctx, id: id)
         let client = clientFactory.makeClient(for: ctx)
         do {
             let dto = try await client.issue(id: id, include: [.journals, .attachments, .relations])
@@ -151,6 +264,14 @@ actor DefaultRedmineService: RedmineService {
         } catch {
             return .failure(normalize(error))
         }
+    }
+
+    private func invalidateAndRefreshIssueDetail(
+        _ ctx: RedmineServerContext,
+        id: Int
+    ) async -> Result<Issue, AppError> {
+        await cache.invalidate(key: issueDetailKey(ctx, id: id))
+        return await fetchAndCacheIssueDetail(ctx, id: id)
     }
 
     // MARK: - Wiki
@@ -242,11 +363,17 @@ actor DefaultRedmineService: RedmineService {
     // MARK: - 補助
 
     private func issuesIdentifier(_ filter: IssueFilter, _ page: PageRequest) -> String {
-        "issues?s=\(filter.statusId.map(String.init) ?? "")"
+        "\(issuesIdentifierPrefix)s=\(filter.statusId.map(String.init) ?? "")"
             + "&a=\(filter.assignedToId.map(String.init) ?? "")"
             + "&p=\(filter.priorityId.map(String.init) ?? "")"
             + "&pj=\(filter.projectId.map(String.init) ?? "")"
             + "&o=\(page.offset)&l=\(page.limit)"
+    }
+
+    private var issuesIdentifierPrefix: String { "issues?" }
+
+    private func issueDetailKey(_ ctx: RedmineServerContext, id: Int) -> CacheKey {
+        CacheKey(serverId: ctx.serverId, identifier: "issue/\(id)")
     }
 
     /// throw された任意のエラーを `AppError` へ正規化する。
@@ -290,6 +417,7 @@ private struct CodableIssue: Codable {
     let assignedTo: CodableUser?
     let priorityName: String?
     let dueDate: Date?
+    let updatedOn: Date?
     let journals: [CodableJournal]
 
     init(issue: Issue) {
@@ -300,6 +428,7 @@ private struct CodableIssue: Codable {
         self.assignedTo = issue.assignedTo.map(CodableUser.init)
         self.priorityName = issue.priorityName
         self.dueDate = issue.dueDate
+        self.updatedOn = issue.updatedOn
         self.journals = issue.journals.map(CodableJournal.init)
     }
 
@@ -312,6 +441,7 @@ private struct CodableIssue: Codable {
             assignedTo: assignedTo?.value,
             priorityName: priorityName,
             dueDate: dueDate,
+            updatedOn: updatedOn,
             journals: journals.map(\.value)
         )
     }
@@ -344,14 +474,16 @@ private struct CodableJournal: Codable {
     let author: CodableUser?
     let notes: String
     let createdOn: Date?
+    let updatedOn: Date?
     init(_ journal: Journal) {
         self.id = journal.id
         self.author = journal.author.map(CodableUser.init)
         self.notes = journal.notes
         self.createdOn = journal.createdOn
+        self.updatedOn = journal.updatedOn
     }
     var value: Journal {
-        Journal(id: id, author: author?.value, notes: notes, createdOn: createdOn)
+        Journal(id: id, author: author?.value, notes: notes, createdOn: createdOn, updatedOn: updatedOn)
     }
 }
 

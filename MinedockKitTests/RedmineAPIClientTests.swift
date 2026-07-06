@@ -46,6 +46,203 @@ final class RedmineAPIClientTests: XCTestCase {
         XCTAssertFalse(urlString.contains(apiKey))
     }
 
+    func testDefaultRequestUsesGETWithoutBodyContentType() async throws {
+        respond(status: 200, json: #"{"user":{"id":1,"login":"alice"}}"#)
+        let client = makeClient()
+
+        _ = try await client.currentUser()
+
+        let request = try XCTUnwrap(MockURLProtocol.recordedRequests.first)
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertNil(request.httpBody)
+        XCTAssertNil(request.value(forHTTPHeaderField: "Content-Type"))
+    }
+
+    func testMakeRequestEncodesJSONBodyAndSetsHeaders() async throws {
+        let client = makeClient()
+
+        let request = try await client.makeRequest(
+            path: "/issues/42.json",
+            method: .put,
+            body: IssueUpdateRequestDTO(description: "updated")
+        )
+
+        XCTAssertEqual(request.httpMethod, "PUT")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Redmine-API-Key"), apiKey)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "application/json")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+
+        let body = try XCTUnwrap(request.httpBody)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let issue = try XCTUnwrap(object["issue"] as? [String: Any])
+        XCTAssertEqual(issue["description"] as? String, "updated")
+        XCTAssertNil(issue["notes"])
+    }
+
+    func testSendNoContentAccepts204WithoutDecoding() async throws {
+        MockURLProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "PUT")
+            return (204, Data())
+        }
+        let client = makeClient()
+        let request = try await client.makeRequest(
+            path: "/issues/42.json",
+            method: .put,
+            body: IssueUpdateRequestDTO(notes: "comment")
+        )
+
+        try await client.sendNoContent(request)
+
+        XCTAssertEqual(MockURLProtocol.recordedRequests.count, 1)
+    }
+
+    func testUpdateIssueDescriptionSendsPUTWithJSONBody() async throws {
+        MockURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/issues/42.json")
+            XCTAssertEqual(request.httpMethod, "PUT")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Redmine-API-Key"), self.apiKey)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+
+            let body = try XCTUnwrap(MockURLProtocol.bodyData(of: request))
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let issue = try XCTUnwrap(object["issue"] as? [String: Any])
+            XCTAssertEqual(issue["description"] as? String, "updated")
+            XCTAssertNil(issue["notes"])
+            return (204, Data())
+        }
+        let client = makeClient()
+
+        try await client.updateIssue(id: 42, fields: IssueUpdateRequestDTO(description: "updated"))
+
+        XCTAssertEqual(MockURLProtocol.recordedRequests.count, 1)
+    }
+
+    func testUpdateIssueNotesSendsPUTWithJSONBody() async throws {
+        MockURLProtocol.handler = { request in
+            let body = try XCTUnwrap(MockURLProtocol.bodyData(of: request))
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let issue = try XCTUnwrap(object["issue"] as? [String: Any])
+            XCTAssertEqual(issue["notes"] as? String, "new comment")
+            XCTAssertNil(issue["description"])
+            return (204, Data())
+        }
+        let client = makeClient()
+
+        try await client.updateIssue(id: 42, fields: IssueUpdateRequestDTO(notes: "new comment"))
+
+        XCTAssertEqual(MockURLProtocol.recordedRequests.count, 1)
+    }
+
+    func testUpdateJournalSendsPUTWithJSONBody() async throws {
+        MockURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/journals/7.json")
+            XCTAssertEqual(request.httpMethod, "PUT")
+
+            let body = try XCTUnwrap(MockURLProtocol.bodyData(of: request))
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let journal = try XCTUnwrap(object["journal"] as? [String: Any])
+            XCTAssertEqual(journal["notes"] as? String, "fixed typo")
+            return (204, Data())
+        }
+        let client = makeClient()
+
+        try await client.updateJournal(id: 7, notes: "fixed typo")
+
+        XCTAssertEqual(MockURLProtocol.recordedRequests.count, 1)
+    }
+
+    func testUpdateJournalRejectsEmptyNotesBeforeRequest() async {
+        let client = makeClient()
+
+        do {
+            try await client.updateJournal(id: 7, notes: "   \n")
+            XCTFail("空 notes は送信前に validation を返すべき")
+        } catch let error as AppError {
+            XCTAssertEqual(error, .validation("コメント本文を入力してください"))
+        } catch {
+            XCTFail("AppError を期待: \(error)")
+        }
+        XCTAssertTrue(MockURLProtocol.recordedRequests.isEmpty)
+    }
+
+    func testUpdateJournalUnsupportedStatusCodesMapToUnsupported() async {
+        for status in [404, 405, 406] {
+            MockURLProtocol.reset()
+            MockURLProtocol.handler = { _ in (status, Data()) }
+            let client = makeClient()
+
+            do {
+                try await client.updateJournal(id: 7, notes: "body")
+                XCTFail("\(status) は unsupported を返すべき")
+            } catch let error as AppError {
+                guard case .unsupported = error else {
+                    return XCTFail("unsupported を期待: \(error)")
+                }
+            } catch {
+                XCTFail("AppError を期待: \(error)")
+            }
+        }
+    }
+
+    func testUpdateIssueNotFoundRemainsNotFound() async {
+        MockURLProtocol.handler = { _ in (404, Data()) }
+        let client = makeClient()
+
+        await assertThrows(.notFound) {
+            try await client.updateIssue(id: 42, fields: IssueUpdateRequestDTO(description: "updated"))
+        }
+    }
+
+    func testUpdateIssueValidationReusesErrorsArrayExtraction() async {
+        MockURLProtocol.handler = { _ in
+            (422, Data(#"{"errors":["description is too long"]}"#.utf8))
+        }
+        let client = makeClient()
+
+        do {
+            try await client.updateIssue(id: 42, fields: IssueUpdateRequestDTO(description: "updated"))
+            XCTFail("422 で throw されるべき")
+        } catch let error as AppError {
+            XCTAssertEqual(error, .validation("description is too long"))
+        } catch {
+            XCTFail("AppError を期待: \(error)")
+        }
+    }
+
+    func testCreateIssueSendsPOSTAndDecodesCreatedIssue() async throws {
+        MockURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/issues.json")
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Redmine-API-Key"), self.apiKey)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+
+            let body = try XCTUnwrap(MockURLProtocol.bodyData(of: request))
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let issue = try XCTUnwrap(object["issue"] as? [String: Any])
+            XCTAssertEqual(issue["project_id"] as? String, "alpha")
+            XCTAssertEqual(issue["subject"] as? String, "New issue")
+            XCTAssertEqual(issue["description"] as? String, "Detail")
+            XCTAssertEqual(issue["tracker_id"] as? Int, 1)
+            XCTAssertEqual(issue["priority_id"] as? Int, 2)
+
+            return (201, Data(#"{"issue":{"id":99,"subject":"New issue","description":"Detail"}}"#.utf8))
+        }
+        let client = makeClient()
+        let request = IssueCreateRequestDTO(
+            projectIdentifier: "alpha",
+            subject: "New issue",
+            description: "Detail",
+            trackerId: 1,
+            priorityId: 2
+        )
+
+        let issue = try await client.createIssue(request)
+
+        XCTAssertEqual(issue.id, 99)
+        XCTAssertEqual(issue.subject, "New issue")
+        XCTAssertEqual(issue.description, "Detail")
+    }
+
     func testCurrentUserDecodesUser() async throws {
         respond(status: 200, json: #"{"user":{"id":42,"login":"bob","firstname":"Bob","lastname":"Smith","mail":"bob@example.com"}}"#)
         let client = makeClient()
@@ -108,6 +305,61 @@ final class RedmineAPIClientTests: XCTestCase {
         XCTAssertTrue(query.contains("assigned_to_id=7"))
         XCTAssertTrue(query.contains("priority_id=4"))
         XCTAssertTrue(query.contains("project_id=9"))
+    }
+
+    func testIssuePrioritiesDecodesEnumerationResponse() async throws {
+        respond(
+            status: 200,
+            json: #"{"issue_priorities":[{"id":1,"name":"Low"},{"id":2,"name":"Normal","is_default":true}]}"#
+        )
+        let client = makeClient()
+
+        let priorities = try await client.issuePriorities()
+
+        XCTAssertEqual(priorities.count, 2)
+        XCTAssertEqual(priorities[0], IssuePriorityDTO(id: 1, name: "Low", isDefault: nil))
+        XCTAssertEqual(priorities[1], IssuePriorityDTO(id: 2, name: "Normal", isDefault: true))
+        let request = try XCTUnwrap(MockURLProtocol.recordedRequests.first)
+        XCTAssertEqual(request.url?.path, "/enumerations/issue_priorities.json")
+        XCTAssertEqual(request.httpMethod, "GET")
+    }
+
+    func testProjectTrackersSendsIncludeQueryAndDecodesResponse() async throws {
+        let json = #"""
+        {
+          "project": {
+            "id": 5,
+            "identifier": "alpha",
+            "name": "Alpha",
+            "trackers": [
+              {"id": 1, "name": "Bug"},
+              {"id": 2, "name": "Feature"}
+            ]
+          }
+        }
+        """#
+        respond(status: 200, json: json)
+        let client = makeClient()
+
+        let trackers = try await client.projectTrackers(projectId: "alpha")
+
+        XCTAssertEqual(trackers, [
+            TrackerDTO(id: 1, name: "Bug"),
+            TrackerDTO(id: 2, name: "Feature")
+        ])
+        let request = try XCTUnwrap(MockURLProtocol.recordedRequests.first)
+        XCTAssertEqual(request.url?.path, "/projects/alpha.json")
+        XCTAssertEqual(request.url?.query, "include=trackers")
+        XCTAssertEqual(request.httpMethod, "GET")
+    }
+
+    func testProjectTrackersToleratesMissingTrackers() async throws {
+        respond(status: 200, json: #"{"project":{"id":5,"identifier":"alpha","name":"Alpha"}}"#)
+        let client = makeClient()
+
+        let trackers = try await client.projectTrackers(projectId: "alpha")
+
+        XCTAssertTrue(trackers.isEmpty)
     }
 
     // MARK: - エラー正規化

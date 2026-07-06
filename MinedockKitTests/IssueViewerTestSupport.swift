@@ -10,10 +10,18 @@ import Foundation
 final class StubIssueRedmineService: RedmineService, @unchecked Sendable {
     var issueDetailResults: [Int: Result<Issue, AppError>] = [:]
     var defaultIssueDetailResult: Result<Issue, AppError> = .failure(.notFound)
+    var refreshIssueDetailResults: [Int: Result<Issue, AppError>] = [:]
+    var updateIssueDescriptionResults: [Result<Issue, AppError>] = []
+    var addCommentResults: [Result<Issue, AppError>] = []
+    var updateCommentResults: [Result<Issue, AppError>] = []
     var issuePages: [Result<Page<Issue>, AppError>] = []
     var filterMetadataResult: Result<IssueFilterMetadata, AppError> = .success(IssueFilterMetadata())
 
     private(set) var loadIssueDetailIds: [Int] = []
+    private(set) var refreshIssueDetailIds: [Int] = []
+    private(set) var updateIssueDescriptionArguments: [(issueId: Int, description: String)] = []
+    private(set) var addCommentArguments: [(issueId: Int, notes: String)] = []
+    private(set) var updateCommentArguments: [(issueId: Int, journalId: Int, notes: String)] = []
     private(set) var loadIssuesArguments: [(filter: IssueFilter, page: PageRequest)] = []
     private(set) var loadFilterMetadataProjectIds: [String] = []
 
@@ -41,6 +49,48 @@ final class StubIssueRedmineService: RedmineService, @unchecked Sendable {
     func loadIssueDetail(_ ctx: RedmineServerContext, id: Int) async -> Result<Issue, AppError> {
         loadIssueDetailIds.append(id)
         return issueDetailResults[id] ?? defaultIssueDetailResult
+    }
+
+    func refreshIssueDetail(_ ctx: RedmineServerContext, id: Int) async -> Result<Issue, AppError> {
+        refreshIssueDetailIds.append(id)
+        return refreshIssueDetailResults[id] ?? issueDetailResults[id] ?? defaultIssueDetailResult
+    }
+
+    func updateIssueDescription(
+        _ ctx: RedmineServerContext,
+        issueId: Int,
+        description: String
+    ) async -> Result<Issue, AppError> {
+        updateIssueDescriptionArguments.append((issueId, description))
+        if updateIssueDescriptionResults.isEmpty {
+            return .failure(.notFound)
+        }
+        return updateIssueDescriptionResults.removeFirst()
+    }
+
+    func addComment(
+        _ ctx: RedmineServerContext,
+        issueId: Int,
+        notes: String
+    ) async -> Result<Issue, AppError> {
+        addCommentArguments.append((issueId, notes))
+        if addCommentResults.isEmpty {
+            return .failure(.notFound)
+        }
+        return addCommentResults.removeFirst()
+    }
+
+    func updateComment(
+        _ ctx: RedmineServerContext,
+        issueId: Int,
+        journalId: Int,
+        notes: String
+    ) async -> Result<Issue, AppError> {
+        updateCommentArguments.append((issueId, journalId, notes))
+        if updateCommentResults.isEmpty {
+            return .failure(.notFound)
+        }
+        return updateCommentResults.removeFirst()
     }
 
     func loadWikiIndex(

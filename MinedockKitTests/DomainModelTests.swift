@@ -110,4 +110,56 @@ final class DomainModelTests: XCTestCase {
         XCTAssertNil(filter.priorityId)
         XCTAssertNil(filter.projectId)
     }
+
+    // MARK: - Issue editing models
+
+    func testIssueAndJournalCanCarryOptionalUpdatedOn() {
+        let updated = Date(timeIntervalSince1970: 1_700_000_000)
+        let journal = Journal(
+            id: 10,
+            author: User(id: 1, name: "Alice"),
+            notes: "note",
+            createdOn: nil,
+            updatedOn: updated
+        )
+        let issue = Issue(
+            id: 20,
+            subject: "Subject",
+            description: "Body",
+            updatedOn: updated,
+            journals: [journal]
+        )
+
+        XCTAssertEqual(issue.updatedOn, updated)
+        XCTAssertEqual(issue.journals.first?.updatedOn, updated)
+    }
+
+    func testIssueDraftCarriesCreationFields() {
+        let draft = IssueDraft(
+            projectIdentifier: "alpha",
+            subject: "Bug",
+            description: "Detail",
+            trackerId: 1,
+            priorityId: 2
+        )
+
+        XCTAssertEqual(draft.projectIdentifier, "alpha")
+        XCTAssertEqual(draft.subject, "Bug")
+        XCTAssertEqual(draft.description, "Detail")
+        XCTAssertEqual(draft.trackerId, 1)
+        XCTAssertEqual(draft.priorityId, 2)
+    }
+
+    func testIssueCreationMetadataSelectsDefaultPriority() {
+        let metadata = IssueCreationMetadata(
+            trackers: [Tracker(id: 1, name: "Bug")],
+            priorities: [
+                IssuePriority(id: 3, name: "Low"),
+                IssuePriority(id: 4, name: "Normal", isDefault: true)
+            ]
+        )
+
+        XCTAssertEqual(metadata.trackers.first?.name, "Bug")
+        XCTAssertEqual(metadata.defaultPriority?.id, 4)
+    }
 }

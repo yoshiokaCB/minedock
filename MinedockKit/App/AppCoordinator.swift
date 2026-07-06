@@ -1,6 +1,13 @@
 import Foundation
 import Combine
 
+/// 確認待ちの破棄操作。
+struct PendingDiscard: Identifiable {
+    let id = UUID()
+    let message: String
+    let onConfirm: @MainActor () -> Void
+}
+
 /// アプリ全体の状態とフィーチャー ViewModel を束ねるコーディネータ（タスク 9.1, 9.3）。
 ///
 /// View に依存しないテスト可能な統合点。実アプリの既定サービス（`DefaultRedmineService` /
@@ -26,12 +33,17 @@ final class AppCoordinator: ObservableObject {
     let wikiViewModel: WikiViewModel
     /// ローカルファイルブラウズ（左ペインのローカルタブ）。
     let localFileService: LocalFileService
+    private let redmineService: RedmineService
 
     /// 現在アプリ全体へ適用中のテーマ。
     @Published private(set) var theme: AppTheme
 
     /// ショートカットからの要求フォーカス（View が `@FocusState` へ反映する）。
     @Published var requestedFocus: ShellPane?
+    /// チケット作成フォームのシート表示を駆動する。
+    @Published var composer: IssueComposerViewModel?
+    /// 未保存変更の破棄確認ダイアログを駆動する。
+    @Published var pendingDiscard: PendingDiscard?
 
     init(
         redmineService: RedmineService,
@@ -44,6 +56,7 @@ final class AppCoordinator: ObservableObject {
     ) {
         self.theme = theme
         self.localFileService = localFileService
+        self.redmineService = redmineService
 
         self.serverViewModel = ServerViewModel(
             redmineService: redmineService,
@@ -103,6 +116,21 @@ final class AppCoordinator: ObservableObject {
     /// ネットワーク取得（プロジェクト一覧）は `treeViewModel.activate` 内で非同期に行われ、
     /// UI をブロックしない（要件 6.3, 6.4）。
     func selectServer(_ serverId: ServerID) async {
+        guard !hasAnyUnsavedChanges else {
+            pendingDiscard = PendingDiscard(
+                message: "未保存の編集内容があります。破棄してサーバーを切り替えますか？"
+            ) { [weak self] in
+                guard let self else { return }
+                self.discardAllUnsavedChanges()
+                Task { await self.selectServerNow(serverId) }
+            }
+            return
+        }
+
+        await selectServerNow(serverId)
+    }
+
+    private func selectServerNow(_ serverId: ServerID) async {
         await serverViewModel.selectServer(serverId)
         guard let context = serverViewModel.activeContext else { return }
         activate(context: context)
@@ -138,7 +166,7 @@ final class AppCoordinator: ObservableObject {
     /// アクティブなチケットタブを閉じる（無ければ何もしない）。
     func closeActiveTab() {
         guard let id = issueViewModel.activeTabId else { return }
-        issueViewModel.closeTab(id)
+        requestCloseTab(id)
     }
 
     /// 中央ペインのアクティブコンテンツを再読み込みする。
@@ -150,5 +178,145 @@ final class AppCoordinator: ObservableObject {
         } else {
             await wikiViewModel.reload()
         }
+    }
+
+    // MARK: - 5.1 破棄確認ゲート
+
+    var hasAnyUnsavedChanges: Bool {
+        issueViewModel.hasUnsavedChanges || (composer?.hasUnsavedChanges ?? false)
+    }
+
+    func requestCloseTab(_ id: IssueTab.ID) {
+        guard let tab = issueViewModel.openTabs.first(where: { $0.id == id }) else { return }
+        guard tab.hasUnsavedChanges else {
+            issueViewModel.closeTab(id)
+            return
+        }
+
+        pendingDiscard = PendingDiscard(
+            message: "このタブには未保存の編集内容があります。破棄して閉じますか？"
+        ) { [weak self] in
+            self?.issueViewModel.closeTab(id)
+        }
+    }
+
+    func requestDismissComposer() {
+        guard let composer else { return }
+        guard composer.hasUnsavedChanges else {
+            self.composer = nil
+            return
+        }
+
+        pendingDiscard = PendingDiscard(
+            message: "作成中のチケットがあります。入力内容を破棄しますか？"
+        ) { [weak self] in
+            self?.composer = nil
+        }
+    }
+
+    func requestCancelDescriptionEdit(tabId: IssueTab.ID) {
+        guard
+            let tab = issueViewModel.openTabs.first(where: { $0.id == tabId }),
+            let session = tab.descriptionEdit
+        else { return }
+
+        guard session.hasUnsavedChanges else {
+            issueViewModel.cancelDescriptionEdit(tabId: tabId)
+            return
+        }
+
+        pendingDiscard = PendingDiscard(
+            message: "編集中の説明があります。入力内容を破棄しますか？"
+        ) { [weak self] in
+            self?.issueViewModel.cancelDescriptionEdit(tabId: tabId)
+        }
+    }
+
+    func requestCancelCommentEdit(tabId: IssueTab.ID) {
+        guard
+            let tab = issueViewModel.openTabs.first(where: { $0.id == tabId }),
+            let session = tab.commentEdit
+        else { return }
+
+        guard session.hasUnsavedChanges else {
+            issueViewModel.cancelCommentEdit(tabId: tabId)
+            return
+        }
+
+        pendingDiscard = PendingDiscard(
+            message: "編集中のコメントがあります。入力内容を破棄しますか？"
+        ) { [weak self] in
+            self?.issueViewModel.cancelCommentEdit(tabId: tabId)
+        }
+    }
+
+    func confirmPendingDiscard() {
+        guard let pending = pendingDiscard else { return }
+        pendingDiscard = nil
+        pending.onConfirm()
+    }
+
+    func cancelPendingDiscard() {
+        pendingDiscard = nil
+    }
+
+    @discardableResult
+    func requestApplicationTerminationConfirmation(
+        onConfirmed: @escaping @MainActor () -> Void
+    ) -> Bool {
+        guard hasAnyUnsavedChanges else { return true }
+
+        pendingDiscard = PendingDiscard(
+            message: "未保存の編集内容があります。破棄してアプリを終了しますか？"
+        ) { [weak self] in
+            self?.discardAllUnsavedChanges()
+            onConfirmed()
+        }
+        return false
+    }
+
+    /// ウィンドウの閉じるボタン（×）に対する破棄確認ゲート（要件 6.1）。
+    ///
+    /// 未保存変更が無ければ `true`（そのまま閉じてよい）。あれば確認ダイアログを
+    /// 提示して `false` を返し、承諾時に `onConfirmed` でクローズを再実行させる。
+    @discardableResult
+    func requestWindowCloseConfirmation(
+        onConfirmed: @escaping @MainActor () -> Void
+    ) -> Bool {
+        guard hasAnyUnsavedChanges else { return true }
+
+        pendingDiscard = PendingDiscard(
+            message: "未保存の編集内容があります。破棄してウィンドウを閉じますか？"
+        ) { [weak self] in
+            self?.discardAllUnsavedChanges()
+            onConfirmed()
+        }
+        return false
+    }
+
+    // MARK: - 4.1 / 4.5 / 4.6 チケット作成フロー
+
+    func presentIssueComposer(project: Project) {
+        guard let context = serverViewModel.activeContext else { return }
+
+        let viewModel = IssueComposerViewModel(
+            project: project,
+            context: context,
+            service: redmineService
+        )
+        viewModel.onCreated = { [weak self] issue in
+            guard let self else { return }
+            self.composer = nil
+            Task {
+                await self.openIssue(issue.id)
+                await self.treeViewModel.refreshIssues(projectId: project.id)
+            }
+        }
+        composer = viewModel
+    }
+
+    private func discardAllUnsavedChanges() {
+        issueViewModel.discardAllEditingSessions()
+        composer = nil
     }
 }

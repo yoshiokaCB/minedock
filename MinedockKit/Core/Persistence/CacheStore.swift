@@ -27,6 +27,8 @@ protocol CacheStore {
     func invalidate(key: CacheKey) async
     /// 指定サーバーのエントリを全失効する。
     func invalidateAll(serverId: ServerID) async
+    /// 指定サーバー内で identifier が prefix から始まるエントリを失効する。
+    func invalidate(serverId: ServerID, identifierPrefix: String) async
 }
 
 /// `actor` による直列化済みインメモリキャッシュ実装。
@@ -77,5 +79,11 @@ actor InMemoryCacheStore: CacheStore {
 
     func invalidateAll(serverId: ServerID) {
         entries = entries.filter { $0.key.serverId != serverId }
+    }
+
+    func invalidate(serverId: ServerID, identifierPrefix: String) {
+        entries = entries.filter { key, _ in
+            key.serverId != serverId || !key.identifier.hasPrefix(identifierPrefix)
+        }
     }
 }

@@ -7,6 +7,7 @@ struct ProjectTreePanelView: View {
     let fileService: LocalFileService
     var onOpenIssue: (Int) -> Void = { _ in }
     var onOpenWiki: (String, String) -> Void = { _, _ in }
+    var onCreateIssue: (Project) -> Void = { _ in }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,7 +26,8 @@ struct ProjectTreePanelView: View {
                 ProjectTreeView(
                     viewModel: treeViewModel,
                     onOpenIssue: onOpenIssue,
-                    onOpenWiki: onOpenWiki
+                    onOpenWiki: onOpenWiki,
+                    onCreateIssue: onCreateIssue
                 )
             case .localFiles:
                 LocalFileTreeView(service: fileService)

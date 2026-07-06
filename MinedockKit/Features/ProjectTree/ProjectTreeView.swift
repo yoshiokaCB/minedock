@@ -11,6 +11,8 @@ struct ProjectTreeView: View {
     var onOpenIssue: (Int) -> Void = { _ in }
     /// Wiki 選択時のハンドラ（プロジェクト識別子 + ページタイトル）。
     var onOpenWiki: (String, String) -> Void = { _, _ in }
+    /// プロジェクト指定のチケット新規作成ハンドラ。
+    var onCreateIssue: (Project) -> Void = { _ in }
 
     var body: some View {
         switch viewModel.projectsState {
@@ -26,7 +28,8 @@ struct ProjectTreeView: View {
                         node: node,
                         viewModel: viewModel,
                         onOpenIssue: onOpenIssue,
-                        onOpenWiki: onOpenWiki
+                        onOpenWiki: onOpenWiki,
+                        onCreateIssue: onCreateIssue
                     )
                 }
             }
@@ -49,6 +52,7 @@ private struct ProjectNodeRow: View {
     let viewModel: ProjectTreeViewModel
     let onOpenIssue: (Int) -> Void
     let onOpenWiki: (String, String) -> Void
+    let onCreateIssue: (Project) -> Void
 
     var body: some View {
         DisclosureGroup(isExpanded: expansionBinding) {
@@ -58,13 +62,20 @@ private struct ProjectNodeRow: View {
                     node: child,
                     viewModel: viewModel,
                     onOpenIssue: onOpenIssue,
-                    onOpenWiki: onOpenWiki
+                    onOpenWiki: onOpenWiki,
+                    onCreateIssue: onCreateIssue
                 )
             }
             issuesSection
             wikiSection
         } label: {
             Label(node.project.name, systemImage: "folder")
+                .contextMenu {
+                    Button("新しいチケット") {
+                        onCreateIssue(node.project)
+                    }
+                    .buttonStyle(.plain)
+                }
         }
     }
 

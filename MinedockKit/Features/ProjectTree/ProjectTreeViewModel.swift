@@ -146,6 +146,25 @@ final class ProjectTreeViewModel: ObservableObject {
         }
     }
 
+    /// 作成後などに対象プロジェクトのチケット一覧を先頭ページで差し替える。
+    func refreshIssues(projectId: Int) async {
+        guard let context, let node = nodeIndex[projectId] else { return }
+
+        node.issuesState = .loading
+        let result = await redmineService.loadIssues(
+            context,
+            filter: IssueFilter(projectId: projectId),
+            page: PageRequest(offset: 0, limit: pageLimit)
+        )
+
+        switch result {
+        case .success(let page):
+            node.issuesState = .loaded(page)
+        case .failure(let error):
+            node.issuesState = .error(error)
+        }
+    }
+
     // MARK: - ツリー構築
 
     /// `parentId` の対応からノードのツリーを構築し索引を更新する。

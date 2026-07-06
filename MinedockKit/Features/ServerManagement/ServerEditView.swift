@@ -91,6 +91,7 @@ struct ServerEditView: View {
         case .unauthorized: return "API キーが無効です。"
         case .notFound: return "リソースが見つかりません。"
         case .validation(let detail): return detail
+        case .unsupported(let detail): return detail
         case .network(let detail): return "ネットワークエラー: \(detail)"
         case .server(let code): return "サーバーエラー (\(code))。"
         case .decoding: return "レスポンスの解析に失敗しました。"

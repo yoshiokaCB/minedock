@@ -5,6 +5,7 @@ import SwiftUI
 /// 表示専用。タブの選択/クローズを `IssueViewModel` へ委譲する。
 struct IssueTabBarView: View {
     @ObservedObject var viewModel: IssueViewModel
+    var onRequestCloseTab: ((IssueTab.ID) -> Void)?
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -24,7 +25,11 @@ struct IssueTabBarView: View {
             }
             .buttonStyle(.plain)
             Button {
-                viewModel.closeTab(tab.id)
+                if let onRequestCloseTab {
+                    onRequestCloseTab(tab.id)
+                } else {
+                    viewModel.closeTab(tab.id)
+                }
             } label: {
                 Image(systemName: "xmark.circle.fill")
             }

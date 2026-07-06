@@ -181,6 +181,76 @@ final class IssueViewModelTests: XCTestCase {
         XCTAssertTrue(renderer.calls.suffix(3).allSatisfy { $0.theme == .dark })
     }
 
+    // MARK: - Issue editing integration
+
+    func testOpenIssueCreatesCommentComposeSession() async {
+        let service = StubIssueRedmineService()
+        service.issueDetailResults[1] = .success(issue(1))
+        let vm = makeViewModel(service: service)
+
+        await vm.openIssue(1)
+
+        XCTAssertNotNil(vm.activeTab?.commentCompose)
+        XCTAssertFalse(vm.hasUnsavedChanges)
+    }
+
+    func testDescriptionEditSaveUpdatesDetailAndClearsSession() async {
+        let original = issue(1)
+        let updated = Issue(
+            id: 1,
+            subject: original.subject,
+            description: "Updated body",
+            status: original.status,
+            assignedTo: original.assignedTo,
+            priorityName: original.priorityName,
+            dueDate: original.dueDate,
+            journals: original.journals
+        )
+        let service = StubIssueRedmineService()
+        service.issueDetailResults[1] = .success(original)
+        service.updateIssueDescriptionResults = [.success(updated)]
+        let vm = makeViewModel(service: service)
+        await vm.openIssue(1)
+
+        vm.beginDescriptionEdit(tabId: 1)
+        vm.activeTab?.descriptionEdit?.draft = "Updated body"
+        await vm.activeTab?.descriptionEdit?.save()
+
+        XCTAssertEqual(service.updateIssueDescriptionArguments.first?.description, "Updated body")
+        XCTAssertEqual(vm.activeTab?.detailState.value?.description, "Updated body")
+        XCTAssertNil(vm.activeTab?.descriptionEdit)
+    }
+
+    func testCommentEditSaveUpdatesDetailAndClearsSession() async {
+        let original = issue(1)
+        let updated = Issue(
+            id: 1,
+            subject: original.subject,
+            description: original.description,
+            status: original.status,
+            assignedTo: original.assignedTo,
+            priorityName: original.priorityName,
+            dueDate: original.dueDate,
+            journals: [
+                Journal(id: 100, author: nil, notes: "Fixed comment", createdOn: nil),
+                Journal(id: 101, author: nil, notes: "Comment B", createdOn: nil)
+            ]
+        )
+        let service = StubIssueRedmineService()
+        service.issueDetailResults[1] = .success(original)
+        service.updateCommentResults = [.success(updated)]
+        let vm = makeViewModel(service: service)
+        await vm.openIssue(1)
+
+        vm.beginCommentEdit(tabId: 1, journalId: 100)
+        vm.activeTab?.commentEdit?.draft = "Fixed comment"
+        await vm.activeTab?.commentEdit?.save()
+
+        XCTAssertEqual(service.updateCommentArguments.first?.notes, "Fixed comment")
+        XCTAssertEqual(vm.activeTab?.detailState.value?.journals.first?.notes, "Fixed comment")
+        XCTAssertNil(vm.activeTab?.commentEdit)
+    }
+
     // MARK: - 3.5 サーバーサイドフィルタ
 
     func testApplyFilterBuildsFilterAndReplacesList() async {

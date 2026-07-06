@@ -94,6 +94,32 @@ final class CacheStoreTests: XCTestCase {
         XCTAssertEqual(valueB, ["b"])
     }
 
+    func testInvalidatePrefixRemovesOnlyMatchingIdentifiersForServer() async {
+        let clock = MutableClock(Date(timeIntervalSince1970: 0))
+        let store = makeStore(clock: clock)
+        let serverA = ServerID()
+        let serverB = ServerID()
+        let issueListA = makeKey(serverId: serverA, name: "issues?s=&a=&p=&pj=1&o=0&l=25")
+        let anotherIssueListA = makeKey(serverId: serverA, name: "issues?s=1&a=&p=&pj=1&o=0&l=25")
+        let detailA = makeKey(serverId: serverA, name: "issue/42")
+        let issueListB = makeKey(serverId: serverB, name: "issues?s=&a=&p=&pj=1&o=0&l=25")
+        await store.store(["a1"], key: issueListA, ttl: 300)
+        await store.store(["a2"], key: anotherIssueListA, ttl: 300)
+        await store.store(["detail"], key: detailA, ttl: 300)
+        await store.store(["b1"], key: issueListB, ttl: 300)
+
+        await store.invalidate(serverId: serverA, identifierPrefix: "issues?")
+
+        let valueIssueListA = await store.value([String].self, key: issueListA)
+        let valueAnotherIssueListA = await store.value([String].self, key: anotherIssueListA)
+        let valueDetailA = await store.value([String].self, key: detailA)
+        let valueIssueListB = await store.value([String].self, key: issueListB)
+        XCTAssertNil(valueIssueListA)
+        XCTAssertNil(valueAnotherIssueListA)
+        XCTAssertEqual(valueDetailA, ["detail"])
+        XCTAssertEqual(valueIssueListB, ["b1"])
+    }
+
     func testCrossServerKeySeparation() async {
         let clock = MutableClock(Date(timeIntervalSince1970: 0))
         let store = makeStore(clock: clock)

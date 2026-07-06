@@ -74,7 +74,8 @@ enum RedmineMapper {
             id: dto.id,
             author: user(from: dto.user),
             notes: dto.notes ?? "",
-            createdOn: date(from: dto.createdOn)
+            createdOn: date(from: dto.createdOn),
+            updatedOn: date(from: dto.updatedOn)
         )
     }
 
@@ -87,6 +88,7 @@ enum RedmineMapper {
             assignedTo: user(from: dto.assignedTo),
             priorityName: dto.priority?.name,
             dueDate: date(from: dto.dueDate),
+            updatedOn: date(from: dto.updatedOn),
             journals: (dto.journals ?? []).map(journal)
         )
     }
@@ -139,6 +141,26 @@ enum RedmineMapper {
             statuses: mappedStatuses,
             assignees: assignees,
             priorities: priorities
+        )
+    }
+
+    // MARK: - 作成フォームメタデータ
+
+    static func tracker(from dto: TrackerDTO) -> Tracker {
+        Tracker(id: dto.id, name: dto.name ?? "")
+    }
+
+    static func issuePriority(from dto: IssuePriorityDTO) -> IssuePriority {
+        IssuePriority(id: dto.id, name: dto.name ?? "", isDefault: dto.isDefault ?? false)
+    }
+
+    static func creationMetadata(
+        trackers trackerDTOs: [TrackerDTO],
+        priorities priorityDTOs: [IssuePriorityDTO]
+    ) -> IssueCreationMetadata {
+        IssueCreationMetadata(
+            trackers: trackerDTOs.map(tracker),
+            priorities: priorityDTOs.map(issuePriority)
         )
     }
 

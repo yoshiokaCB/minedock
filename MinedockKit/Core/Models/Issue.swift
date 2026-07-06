@@ -12,6 +12,7 @@ struct Issue: Identifiable, Equatable {
     let assignedTo: User?
     let priorityName: String?
     let dueDate: Date?
+    let updatedOn: Date?
     let journals: [Journal]
 
     init(
@@ -22,6 +23,7 @@ struct Issue: Identifiable, Equatable {
         assignedTo: User? = nil,
         priorityName: String? = nil,
         dueDate: Date? = nil,
+        updatedOn: Date? = nil,
         journals: [Journal] = []
     ) {
         self.id = id
@@ -31,6 +33,7 @@ struct Issue: Identifiable, Equatable {
         self.assignedTo = assignedTo
         self.priorityName = priorityName
         self.dueDate = dueDate
+        self.updatedOn = updatedOn
         self.journals = journals
     }
 }

@@ -11,6 +11,8 @@ enum AppError: Error, Equatable {
     case notFound
     /// 422: フィルタ条件などの検証エラー。
     case validation(String)
+    /// サーバーが要求された機能に対応していない。
+    case unsupported(String)
     /// タイムアウト・接続不可などのネットワークエラー。
     case network(String)
     /// 5xx: サーバー側エラー（ステータスコードを保持）。

@@ -60,6 +60,54 @@ final class StubRedmineService: RedmineService, @unchecked Sendable {
     }
 }
 
+extension RedmineService {
+    func refreshIssueDetail(
+        _ ctx: RedmineServerContext,
+        id: Int
+    ) async -> Result<Issue, AppError> {
+        await loadIssueDetail(ctx, id: id)
+    }
+
+    func updateIssueDescription(
+        _ ctx: RedmineServerContext,
+        issueId: Int,
+        description: String
+    ) async -> Result<Issue, AppError> {
+        .failure(.notFound)
+    }
+
+    func addComment(
+        _ ctx: RedmineServerContext,
+        issueId: Int,
+        notes: String
+    ) async -> Result<Issue, AppError> {
+        .failure(.notFound)
+    }
+
+    func updateComment(
+        _ ctx: RedmineServerContext,
+        issueId: Int,
+        journalId: Int,
+        notes: String
+    ) async -> Result<Issue, AppError> {
+        .failure(.notFound)
+    }
+
+    func createIssue(
+        _ ctx: RedmineServerContext,
+        draft: IssueDraft
+    ) async -> Result<Issue, AppError> {
+        .failure(.notFound)
+    }
+
+    func loadIssueCreationMetadata(
+        _ ctx: RedmineServerContext,
+        projectIdentifier: String
+    ) async -> Result<IssueCreationMetadata, AppError> {
+        .success(IssueCreationMetadata())
+    }
+}
+
 /// Keychain 保存だけを失敗させられるデコレータ。ロールバック検証に用いる。
 final class FailingStoreKeychainService: KeychainService, @unchecked Sendable {
     private let base: KeychainService
@@ -108,6 +156,13 @@ actor SpyCacheStore: CacheStore {
     func invalidateAll(serverId: ServerID) async {
         invalidatedServerIds.append(serverId)
         for key in storage.keys where key.serverId == serverId {
+            storage[key] = nil
+        }
+    }
+
+    func invalidate(serverId: ServerID, identifierPrefix: String) async {
+        for key in storage.keys
+            where key.serverId == serverId && key.identifier.hasPrefix(identifierPrefix) {
             storage[key] = nil
         }
     }
