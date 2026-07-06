@@ -85,10 +85,23 @@ final class AppCoordinator: ObservableObject {
     static func makeDefault() -> AppCoordinator {
         let cacheStore = InMemoryCacheStore()
         let redmineService = DefaultRedmineService(cache: cacheStore)
-        let serverStore: ServerStore = (try? FileServerStore()) ?? InMemoryServerStore()
+
+        // UI テスト時はユーザーの実データ（サーバー一覧・Keychain）を汚染しないよう、
+        // 指定ディレクトリのストアとインメモリ Keychain に差し替える。
+        let serverStore: ServerStore
+        let keychainService: KeychainService
+        if let testDir = ProcessInfo.processInfo.environment["MINEDOCK_UITEST_STORE_DIR"] {
+            let url = URL(fileURLWithPath: testDir, isDirectory: true)
+            serverStore = (try? FileServerStore(directory: url)) ?? InMemoryServerStore()
+            keychainService = InMemoryKeychainService()
+        } else {
+            serverStore = (try? FileServerStore()) ?? InMemoryServerStore()
+            keychainService = SystemKeychainService()
+        }
+
         return AppCoordinator(
             redmineService: redmineService,
-            keychainService: SystemKeychainService(),
+            keychainService: keychainService,
             serverStore: serverStore,
             cacheStore: cacheStore,
             contentRenderer: CompositeContentRenderer(),

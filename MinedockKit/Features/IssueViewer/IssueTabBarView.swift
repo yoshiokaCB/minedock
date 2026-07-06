@@ -34,6 +34,7 @@ struct IssueTabBarView: View {
                 Image(systemName: "xmark.circle.fill")
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("closeTab-\(tab.id)")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)

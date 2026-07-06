@@ -18,9 +18,12 @@ struct ServerEditView: View {
         Form {
             Section("接続情報") {
                 TextField("名前", text: $name)
+                    .accessibilityIdentifier("serverNameField")
                 TextField("ベース URL", text: $urlString)
                     .textContentType(.URL)
+                    .accessibilityIdentifier("serverURLField")
                 SecureField("API キー", text: $apiKey)
+                    .accessibilityIdentifier("serverAPIKeyField")
             }
 
             Section("本文記法") {
@@ -63,6 +66,7 @@ struct ServerEditView: View {
                     }
                 }
                 .disabled(viewModel.saveState.isLoading)
+                .accessibilityIdentifier("serverSaveButton")
             }
         }
         .formStyle(.grouped)

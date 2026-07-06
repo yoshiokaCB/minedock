@@ -14,6 +14,7 @@ struct DescriptionEditorView: View {
                         .stroke(Color.secondary.opacity(0.25))
                 )
                 .disabled(session.saveState.isSaving)
+                .accessibilityIdentifier("descriptionEditorField")
 
             if let error = session.saveState.error {
                 errorRow(error)
@@ -30,6 +31,7 @@ struct DescriptionEditorView: View {
                 if session.saveState.isSaving {
                     ProgressView()
                         .controlSize(.small)
+                        .accessibilityIdentifier("descriptionSavingIndicator")
                 }
 
                 Button(session.saveState.error == nil ? "保存" : "再試行") {
@@ -37,6 +39,7 @@ struct DescriptionEditorView: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(session.saveState.isSaving)
+                .accessibilityIdentifier("descriptionSave")
             }
         }
         .confirmationDialog(

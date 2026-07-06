@@ -37,6 +37,7 @@ struct IssueDetailView: View {
                             viewModel.beginDescriptionEdit(tabId: tab.id)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("editDescription")
                     }
                 }
                 if let session = tab.descriptionEdit {
@@ -88,6 +89,7 @@ struct IssueDetailView: View {
                         viewModel.beginCommentEdit(tabId: tab.id, journalId: journal.id)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("editComment-\(journal.id)")
                 }
             }
 
