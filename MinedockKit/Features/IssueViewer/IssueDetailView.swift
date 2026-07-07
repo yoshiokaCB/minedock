@@ -15,6 +15,7 @@ struct IssueDetailView: View {
         switch tab.detailState {
         case .idle, .loading:
             ProgressView()
+                .tint(DesignTokens.Colors.accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded(let issue):
             loaded(issue)
@@ -25,21 +26,46 @@ struct IssueDetailView: View {
 
     private func loaded(_ issue: Issue) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("#\(issue.id) \(issue.subject)").font(.title2).bold()
-                metadata(issue)
-                Divider()
-                HStack {
-                    Text("説明").font(.headline)
-                    Spacer()
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xl) {
+                Text("#\(issue.id) \(issue.subject)")
+                    .font(DesignTokens.Typography.pageTitle)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+
+                metadataChips(issue)
+
+                descriptionCard
+
+                if !issue.journals.isEmpty {
+                    commentsSection(issue.journals)
+                }
+
+                if let session = tab.commentCompose {
+                    commentComposeCard(session)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(DesignTokens.Spacing.xl)
+        }
+    }
+
+    private var descriptionCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.lg) {
+                HStack(spacing: DesignTokens.Spacing.md) {
+                    Text("説明")
+                        .font(DesignTokens.Typography.sectionHeader)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    Spacer(minLength: DesignTokens.Spacing.md)
                     if tab.descriptionEdit == nil {
                         Button("編集") {
                             viewModel.beginDescriptionEdit(tabId: tab.id)
                         }
                         .buttonStyle(.plain)
+                        .foregroundStyle(DesignTokens.Colors.accent)
                         .accessibilityIdentifier("editDescription")
                     }
                 }
+
                 if let session = tab.descriptionEdit {
                     DescriptionEditorView(session: session) {
                         if let onCancelDescriptionEdit {
@@ -50,92 +76,127 @@ struct IssueDetailView: View {
                     }
                 } else if let body = tab.renderedDescription {
                     RenderedBodyView(renderedBody: body)
-                }
-                if !issue.journals.isEmpty {
-                    Divider()
-                    Text("コメント").font(.headline)
-                    ForEach(issue.journals) { journal in
-                        commentView(journal)
-                    }
-                }
-                Divider()
-                if let session = tab.commentCompose {
-                    Text("コメントを追加").font(.headline)
-                    CommentComposeView(session: session)
+                        .font(DesignTokens.Typography.body)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
+        }
+    }
+
+    private func commentsSection(_ journals: [Journal]) -> some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.lg) {
+            Text("コメント")
+                .font(DesignTokens.Typography.sectionHeader)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+            ForEach(journals) { journal in
+                commentView(journal)
+            }
         }
     }
 
     @ViewBuilder
     private func commentView(_ journal: Journal) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                if let author = journal.author {
-                    Text(author.name)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let createdOn = journal.createdOn {
-                    Text(Self.dateFormatter.string(from: createdOn))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                if tab.commentEdit?.journalId != journal.id {
-                    Button("編集") {
-                        viewModel.beginCommentEdit(tabId: tab.id, journalId: journal.id)
+        Card {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.lg) {
+                HStack(spacing: DesignTokens.Spacing.md) {
+                    HStack(spacing: DesignTokens.Spacing.sm) {
+                        if let author = journal.author {
+                            Text(author.name)
+                        }
+                        if let createdOn = journal.createdOn {
+                            Text(Self.dateFormatter.string(from: createdOn))
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("editComment-\(journal.id)")
-                }
-            }
+                    .font(DesignTokens.Typography.caption)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
 
-            if let session = tab.commentEdit, session.journalId == journal.id {
-                CommentEditView(session: session) {
-                    if let onCancelCommentEdit {
-                        onCancelCommentEdit(tab.id)
-                    } else {
-                        viewModel.cancelCommentEdit(tabId: tab.id)
+                    Spacer(minLength: DesignTokens.Spacing.md)
+
+                    if tab.commentEdit?.journalId != journal.id {
+                        Button("編集") {
+                            viewModel.beginCommentEdit(tabId: tab.id, journalId: journal.id)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(DesignTokens.Colors.accent)
+                        .accessibilityIdentifier("editComment-\(journal.id)")
                     }
                 }
-            } else if let rendered = renderedComment(for: journal) {
-                RenderedBodyView(renderedBody: rendered)
+
+                if let session = tab.commentEdit, session.journalId == journal.id {
+                    CommentEditView(session: session) {
+                        if let onCancelCommentEdit {
+                            onCancelCommentEdit(tab.id)
+                        } else {
+                            viewModel.cancelCommentEdit(tabId: tab.id)
+                        }
+                    }
+                } else if let rendered = renderedComment(for: journal) {
+                    RenderedBodyView(renderedBody: rendered)
+                        .font(DesignTokens.Typography.body)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 4)
     }
 
     private func renderedComment(for journal: Journal) -> RenderedBody? {
         tab.renderedComments.first { $0.id == "journal/\(journal.id)" }
     }
 
-    private func metadata(_ issue: Issue) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let status = issue.status { field("ステータス", status.name) }
-            if let assignee = issue.assignedTo { field("担当者", assignee.name) }
-            if let priority = issue.priorityName { field("優先度", priority) }
-            if let due = issue.dueDate { field("期日", Self.dateFormatter.string(from: due)) }
+    private func commentComposeCard(_ session: CommentComposeSession) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.lg) {
+                Text("コメントを追加")
+                    .font(DesignTokens.Typography.sectionHeader)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                CommentComposeView(session: session)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(.callout)
     }
 
-    private func field(_ label: String, _ value: String) -> some View {
-        HStack(spacing: 6) {
-            Text(label).foregroundStyle(.secondary)
-            Text(value)
+    @ViewBuilder
+    private func metadataChips(_ issue: Issue) -> some View {
+        if hasMetadata(issue) {
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                if let status = issue.status {
+                    StatusChip(status: status)
+                }
+                if let priority = issue.priorityName {
+                    PriorityChip(name: priority)
+                }
+                if let assignee = issue.assignedTo {
+                    ChipView(text: assignee.name, systemImage: "person", tone: .neutral)
+                }
+                if let due = issue.dueDate {
+                    ChipView(
+                        text: Self.dateFormatter.string(from: due),
+                        systemImage: "calendar",
+                        tone: .neutral
+                    )
+                }
+            }
         }
+    }
+
+    private func hasMetadata(_ issue: Issue) -> Bool {
+        issue.status != nil || issue.priorityName != nil || issue.assignedTo != nil || issue.dueDate != nil
     }
 
     private var errorView: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: DesignTokens.Spacing.md) {
             Image(systemName: "exclamationmark.triangle")
-            Text("チケットの読み込みに失敗しました").foregroundStyle(.secondary)
+                .font(DesignTokens.Typography.pageTitle)
+                .foregroundStyle(DesignTokens.Colors.warning)
+            Text("チケットの読み込みに失敗しました")
+                .font(DesignTokens.Typography.body)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
             Button("再試行") {
                 Task { await viewModel.retry(tabId: tab.id) }
             }
+            .foregroundStyle(DesignTokens.Colors.accent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

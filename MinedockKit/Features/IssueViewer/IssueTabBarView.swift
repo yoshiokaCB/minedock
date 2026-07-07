@@ -14,7 +14,7 @@ struct IssueTabBarView: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
+            HStack(spacing: DesignTokens.Spacing.sm) {
                 ForEach(viewModel.openTabs) { tab in
                     IssueTabItemView(
                         tab: tab,
@@ -32,7 +32,7 @@ struct IssueTabBarView: View {
                     )
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, DesignTokens.Spacing.sm)
         }
     }
 }
@@ -44,20 +44,24 @@ private struct IssueTabItemView: View {
     let onClose: () -> Void
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: DesignTokens.Spacing.sm) {
             selectButton
             Button {
                 onClose()
             } label: {
                 Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("closeTab-\(tab.id)")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(isActive ? Color.accentColor.opacity(0.2) : Color.clear)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, DesignTokens.Spacing.md)
+        .padding(.vertical, DesignTokens.Spacing.sm)
+        .background(
+            RoundedRectangle(cornerRadius: DesignTokens.Radius.medium, style: .continuous)
+                .fill(isActive ? DesignTokens.Colors.accentMuted : Color.clear)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.medium, style: .continuous))
     }
 
     @ViewBuilder
@@ -84,6 +88,8 @@ private struct IssueTabItemView: View {
 
     private var tabLabel: some View {
         Text(tab.displayTitle)
+            .font(DesignTokens.Typography.body)
+            .foregroundStyle(DesignTokens.Colors.textPrimary)
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(maxWidth: TabMetrics.maxLabelWidth, alignment: .leading)
