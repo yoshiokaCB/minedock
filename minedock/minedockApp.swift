@@ -9,7 +9,7 @@ struct MinedockApp: App {
         WindowGroup {
             RootView()
         }
-        .windowStyle(.titleBar)
+        .windowStyle(.hiddenTitleBar)
         .commands {
             ShellCommands()
         }

@@ -11,6 +11,8 @@ struct ProjectTreeView: View {
     var onOpenIssue: (Int) -> Void = { _ in }
     /// Wiki 選択時のハンドラ（プロジェクト識別子 + ページタイトル）。
     var onOpenWiki: (String, String) -> Void = { _, _ in }
+    /// プロジェクト行操作時のハンドラ（最後に操作したプロジェクト追跡）。
+    var onSelectProject: (Project) -> Void = { _ in }
     /// プロジェクト指定のチケット新規作成ハンドラ。
     var onCreateIssue: (Project) -> Void = { _ in }
 
@@ -29,6 +31,7 @@ struct ProjectTreeView: View {
                         viewModel: viewModel,
                         onOpenIssue: onOpenIssue,
                         onOpenWiki: onOpenWiki,
+                        onSelectProject: onSelectProject,
                         onCreateIssue: onCreateIssue
                     )
                 }
@@ -52,6 +55,7 @@ private struct ProjectNodeRow: View {
     let viewModel: ProjectTreeViewModel
     let onOpenIssue: (Int) -> Void
     let onOpenWiki: (String, String) -> Void
+    let onSelectProject: (Project) -> Void
     let onCreateIssue: (Project) -> Void
 
     var body: some View {
@@ -63,6 +67,7 @@ private struct ProjectNodeRow: View {
                     viewModel: viewModel,
                     onOpenIssue: onOpenIssue,
                     onOpenWiki: onOpenWiki,
+                    onSelectProject: onSelectProject,
                     onCreateIssue: onCreateIssue
                 )
             }
@@ -76,6 +81,11 @@ private struct ProjectNodeRow: View {
                     }
                     .buttonStyle(.plain)
                 }
+                .simultaneousGesture(
+                    TapGesture().onEnded {
+                        onSelectProject(node.project)
+                    }
+                )
         }
     }
 
@@ -83,6 +93,7 @@ private struct ProjectNodeRow: View {
         Binding(
             get: { node.isExpanded },
             set: { expanded in
+                onSelectProject(node.project)
                 if expanded {
                     Task { await viewModel.expand(projectId: node.project.id) }
                 } else {

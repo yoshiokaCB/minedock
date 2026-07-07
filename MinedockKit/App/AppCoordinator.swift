@@ -37,6 +37,8 @@ final class AppCoordinator: ObservableObject {
 
     /// 現在アプリ全体へ適用中のテーマ。
     @Published private(set) var theme: AppTheme
+    /// ツリーで最後に操作されたプロジェクト。サーバー切替で nil にリセットされる。
+    @Published private(set) var selectedProject: Project?
 
     /// ショートカットからの要求フォーカス（View が `@FocusState` へ反映する）。
     @Published var requestedFocus: ShellPane?
@@ -144,6 +146,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func selectServerNow(_ serverId: ServerID) async {
+        selectedProject = nil
         await serverViewModel.selectServer(serverId)
         guard let context = serverViewModel.activeContext else { return }
         activate(context: context)
@@ -161,6 +164,11 @@ final class AppCoordinator: ObservableObject {
     /// ツリーで選択されたチケットを中央ペインのタブで開く（要件 3.1, 3.3）。
     func openIssue(_ id: Int) async {
         await issueViewModel.openIssue(id)
+    }
+
+    /// ツリーで最後に操作されたプロジェクトを記録する。
+    func selectProject(_ project: Project) {
+        selectedProject = project
     }
 
     /// ツリーで選択された Wiki ページを中央ペインで開く（要件 4.1）。
@@ -308,6 +316,15 @@ final class AppCoordinator: ObservableObject {
     }
 
     // MARK: - 4.1 / 4.5 / 4.6 チケット作成フロー
+
+    var canCreateIssueFromToolbar: Bool {
+        selectedProject != nil && serverViewModel.activeContext != nil
+    }
+
+    func presentIssueComposerForSelectedProject() {
+        guard canCreateIssueFromToolbar, let selectedProject else { return }
+        presentIssueComposer(project: selectedProject)
+    }
 
     func presentIssueComposer(project: Project) {
         guard let context = serverViewModel.activeContext else { return }

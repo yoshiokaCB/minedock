@@ -14,10 +14,11 @@ enum ShellPane: Hashable {
 struct AppShellView: View {
     @ObservedObject var coordinator: AppCoordinator
     @Environment(\.colorScheme) private var colorScheme
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @FocusState private var focusedPane: ShellPane?
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
                 .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 480)
         } detail: {
@@ -72,6 +73,9 @@ struct AppShellView: View {
                 onOpenWiki: { projectIdentifier, title in
                     Task { await coordinator.openWiki(projectIdentifier: projectIdentifier, title: title) }
                 },
+                onSelectProject: { project in
+                    coordinator.selectProject(project)
+                },
                 onCreateIssue: { project in
                     coordinator.presentIssueComposer(project: project)
                 }
@@ -108,6 +112,26 @@ struct AppShellView: View {
             }
         )
         .focused($focusedPane, equals: .content)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await coordinator.reloadActive() }
+                } label: {
+                    Label("更新", systemImage: "arrow.clockwise")
+                }
+                .accessibilityIdentifier("toolbarReload")
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    coordinator.presentIssueComposerForSelectedProject()
+                } label: {
+                    Label("新規チケット作成", systemImage: "square.and.pencil")
+                }
+                .disabled(!coordinator.canCreateIssueFromToolbar)
+                .accessibilityIdentifier("toolbarNewIssue")
+            }
+        }
     }
 
     private var composerPresentedBinding: Binding<Bool> {

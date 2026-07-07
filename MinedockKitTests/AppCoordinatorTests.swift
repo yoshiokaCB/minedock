@@ -18,6 +18,37 @@ final class AppCoordinatorTests: XCTestCase {
         )
     }
 
+    private func makeProject(
+        id: Int = 9,
+        identifier: String = "alpha",
+        name: String = "Alpha"
+    ) -> Project {
+        Project(id: id, identifier: identifier, name: name)
+    }
+
+    private func makeCoordinatorWithActiveServer(
+        redmineService: RedmineService = StubRedmineService(),
+        contentFormat: ContentFormat = .markdown
+    ) async -> AppCoordinator {
+        let store = InMemoryServerStore()
+        let keychain = InMemoryKeychainService()
+        let server = RedmineServer(
+            name: "Main",
+            baseURL: URL(string: "https://redmine.example.com")!,
+            contentFormat: contentFormat
+        )
+        try? store.upsert(server)
+        try? keychain.storeAPIKey("secret", for: server.id)
+
+        let coordinator = makeCoordinator(
+            redmineService: redmineService,
+            serverStore: store,
+            keychainService: keychain
+        )
+        await coordinator.selectServer(server.id)
+        return coordinator
+    }
+
     private func makeCoordinator(
         redmineService: RedmineService,
         serverStore: ServerStore = InMemoryServerStore(),
@@ -168,6 +199,89 @@ final class AppCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.wikiViewModel.state.value?.page.title, "Home")
     }
 
+    // MARK: - 2.2 選択中プロジェクト追跡
+
+    func test_selectProject_tracksSelectedProject() {
+        let coordinator = makeCoordinator(redmineService: StubRedmineService())
+        let project = makeProject()
+
+        coordinator.selectProject(project)
+
+        XCTAssertEqual(coordinator.selectedProject, project)
+    }
+
+    func test_selectServer_resetsSelectedProject() async {
+        let project = makeProject()
+        let coordinator = await makeCoordinatorWithActiveServer()
+        coordinator.selectProject(project)
+        XCTAssertEqual(coordinator.selectedProject, project)
+
+        await coordinator.selectServer(coordinator.serverViewModel.servers[0].id)
+
+        XCTAssertNil(coordinator.selectedProject)
+    }
+
+    func test_canCreateIssueFromToolbar_reflectsSelectedProjectAndActiveContext() async {
+        let inactiveCoordinator = makeCoordinator(redmineService: StubRedmineService())
+        XCTAssertFalse(inactiveCoordinator.canCreateIssueFromToolbar)
+
+        inactiveCoordinator.selectProject(makeProject())
+        XCTAssertFalse(inactiveCoordinator.canCreateIssueFromToolbar)
+
+        let activeCoordinator = await makeCoordinatorWithActiveServer()
+        XCTAssertFalse(activeCoordinator.canCreateIssueFromToolbar)
+
+        activeCoordinator.selectProject(makeProject())
+        XCTAssertTrue(activeCoordinator.canCreateIssueFromToolbar)
+    }
+
+    func test_presentIssueComposerForSelectedProject_noopsWithoutSelection() async {
+        let coordinator = await makeCoordinatorWithActiveServer()
+
+        coordinator.presentIssueComposerForSelectedProject()
+
+        XCTAssertNil(coordinator.composer)
+    }
+
+    func test_presentIssueComposerForSelectedProject_usesSelectedProject() async {
+        let project = makeProject()
+        let coordinator = await makeCoordinatorWithActiveServer()
+        coordinator.selectProject(project)
+
+        coordinator.presentIssueComposerForSelectedProject()
+
+        XCTAssertEqual(coordinator.composer?.project, project)
+    }
+
+    func test_selectedProjectComposerCreatedFlowOpensTabAndRefreshesTree() async {
+        let project = makeProject(id: 7, identifier: "p7", name: "Proj")
+        let created = Issue(id: 42, subject: "Created", description: "Body")
+        let service = SelectedProjectFlowRedmineService(projects: [project], refreshedIssues: [created])
+        service.issuePages = [
+            .success(Page(items: [created], offset: 0, limit: 25, totalCount: 1))
+        ]
+        let coordinator = await makeCoordinatorWithActiveServer(redmineService: service)
+        coordinator.selectProject(project)
+        coordinator.presentIssueComposerForSelectedProject()
+
+        coordinator.composer?.onCreated?(created)
+        for _ in 0..<10 {
+            if coordinator.issueViewModel.activeTab?.id == created.id,
+               coordinator.treeViewModel.node(projectId: project.id)?.issuesState.value?.items == [created] {
+                break
+            }
+            await Task.yield()
+        }
+
+        XCTAssertNil(coordinator.composer)
+        XCTAssertEqual(coordinator.issueViewModel.activeTab?.id, created.id)
+        XCTAssertEqual(
+            coordinator.treeViewModel.node(projectId: project.id)?.issuesState.value?.items,
+            [created]
+        )
+        XCTAssertEqual(service.loadIssuesArguments.map { $0.filter.projectId }, [project.id])
+    }
+
     // MARK: - 5.4 ショートカットアクション
 
     func test_closeActiveTab_closesActiveIssueTab() async {
@@ -231,6 +345,75 @@ final class StubAppRedmineService: RedmineService, @unchecked Sendable {
         title: String
     ) async -> Result<WikiPage, AppError> {
         wikiPageResults[title] ?? .failure(.notFound)
+    }
+
+    func loadFilterMetadata(
+        _ ctx: RedmineServerContext,
+        projectId: String
+    ) async -> Result<IssueFilterMetadata, AppError> {
+        .success(IssueFilterMetadata())
+    }
+}
+
+/// 選択中プロジェクトからの作成完了フローを固定結果で返す統合テスト用スタブ。
+final class SelectedProjectFlowRedmineService: RedmineService, @unchecked Sendable {
+    let projects: [Project]
+    let refreshedIssues: [Issue]
+    var issuePages: [Result<Page<Issue>, AppError>] = []
+    private(set) var loadIssuesArguments: [(filter: IssueFilter, page: PageRequest)] = []
+
+    init(projects: [Project], refreshedIssues: [Issue]) {
+        self.projects = projects
+        self.refreshedIssues = refreshedIssues
+    }
+
+    func testConnection(baseURL: URL, apiKey: String) async -> Result<RedmineUser, AppError> {
+        .success(RedmineUser(id: 1, displayName: "Tester"))
+    }
+
+    func loadProjects(_ ctx: RedmineServerContext) async -> Result<[Project], AppError> {
+        .success(projects)
+    }
+
+    func loadIssues(
+        _ ctx: RedmineServerContext,
+        filter: IssueFilter,
+        page: PageRequest
+    ) async -> Result<Page<Issue>, AppError> {
+        loadIssuesArguments.append((filter, page))
+        if issuePages.isEmpty {
+            return .success(
+                Page(
+                    items: refreshedIssues,
+                    offset: page.offset,
+                    limit: page.limit,
+                    totalCount: refreshedIssues.count
+                )
+            )
+        }
+        return issuePages.removeFirst()
+    }
+
+    func loadIssueDetail(_ ctx: RedmineServerContext, id: Int) async -> Result<Issue, AppError> {
+        guard let issue = refreshedIssues.first(where: { $0.id == id }) else {
+            return .failure(.notFound)
+        }
+        return .success(issue)
+    }
+
+    func loadWikiIndex(
+        _ ctx: RedmineServerContext,
+        projectId: String
+    ) async -> Result<[WikiPageSummary], AppError> {
+        .success([])
+    }
+
+    func loadWikiPage(
+        _ ctx: RedmineServerContext,
+        projectId: String,
+        title: String
+    ) async -> Result<WikiPage, AppError> {
+        .failure(.notFound)
     }
 
     func loadFilterMetadata(
