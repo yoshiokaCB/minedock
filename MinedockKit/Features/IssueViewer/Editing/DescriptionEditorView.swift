@@ -5,22 +5,18 @@ struct DescriptionEditorView: View {
     let onCancel: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
             TextEditor(text: $session.draft)
-                .font(.body.monospaced())
                 .frame(minHeight: 180)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.secondary.opacity(0.25))
-                )
+                .editorFieldStyle()
                 .disabled(session.saveState.isSaving)
                 .accessibilityIdentifier("descriptionEditorField")
 
             if let error = session.saveState.error {
-                errorRow(error)
+                MessageRow(EditingErrorText.message(for: error), severity: .error)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: DesignTokens.Spacing.md) {
                 Button("キャンセル") {
                     onCancel()
                 }
@@ -29,8 +25,7 @@ struct DescriptionEditorView: View {
                 Spacer()
 
                 if session.saveState.isSaving {
-                    ProgressView()
-                        .controlSize(.small)
+                    SavingIndicator()
                         .accessibilityIdentifier("descriptionSavingIndicator")
                 }
 
@@ -54,15 +49,6 @@ struct DescriptionEditorView: View {
                 session.cancelOverwrite()
             }
         }
-    }
-
-    private func errorRow(_ error: AppError) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "exclamationmark.triangle")
-            Text(EditingErrorText.message(for: error))
-        }
-        .font(.callout)
-        .foregroundStyle(.red)
     }
 
     private var conflictBinding: Binding<Bool> {

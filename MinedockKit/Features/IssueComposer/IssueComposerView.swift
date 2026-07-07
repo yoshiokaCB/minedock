@@ -14,15 +14,12 @@ struct IssueComposerView: View {
                 // ラベルを隠しプレースホルダ表示にして左寄せにする
                 TextField("題名", text: $viewModel.draft.subject, prompt: Text("題名"))
                     .labelsHidden()
+                    .font(DesignTokens.Typography.body)
                     .disabled(viewModel.saveState.isSaving)
 
                 TextEditor(text: $viewModel.draft.description)
-                    .font(.body.monospaced())
                     .frame(minHeight: 140)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color.secondary.opacity(0.25))
-                    )
+                    .editorFieldStyle()
                     .disabled(viewModel.saveState.isSaving)
             }
 
@@ -32,15 +29,15 @@ struct IssueComposerView: View {
 
             Section {
                 if let validationMessage = viewModel.validationMessage {
-                    messageRow(validationMessage, systemImage: "exclamationmark.triangle", color: .orange)
+                    MessageRow(validationMessage, severity: .warning)
                 }
 
                 if let blockMessage = viewModel.creationBlockMessage {
-                    messageRow(blockMessage, systemImage: "exclamationmark.triangle", color: .orange)
+                    MessageRow(blockMessage, severity: .warning)
                 }
 
                 if let error = viewModel.saveState.error {
-                    messageRow(message(for: error), systemImage: "xmark.octagon", color: .red)
+                    MessageRow(message(for: error), severity: .error)
                 }
 
                 Button {
@@ -49,8 +46,7 @@ struct IssueComposerView: View {
                     HStack {
                         Spacer()
                         if viewModel.saveState.isSaving {
-                            ProgressView()
-                                .controlSize(.small)
+                            SavingIndicator()
                         } else {
                             Text(viewModel.saveState.error == nil ? "作成" : "再試行")
                         }
@@ -61,7 +57,7 @@ struct IssueComposerView: View {
             }
         }
         .formStyle(.grouped)
-        .padding()
+        .padding(DesignTokens.Spacing.xl)
         .frame(minWidth: 480, minHeight: 520)
         .task {
             await viewModel.loadMetadata()
@@ -76,10 +72,10 @@ struct IssueComposerView: View {
                 Task { await viewModel.loadMetadata() }
             }
         case .loading:
-            ProgressView("選択肢を読み込み中...")
+            LoadingRow("選択肢を読み込み中...")
         case .error(let error):
-            VStack(alignment: .leading, spacing: 8) {
-                messageRow(message(for: error), systemImage: "xmark.octagon", color: .red)
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
+                MessageRow(message(for: error), severity: .error)
                 Button("再試行") {
                     Task { await viewModel.loadMetadata() }
                 }
@@ -92,10 +88,9 @@ struct IssueComposerView: View {
     @ViewBuilder
     private func loadedMetadataContent(_ metadata: IssueCreationMetadata) -> some View {
         if metadata.trackers.isEmpty {
-            messageRow(
+            MessageRow(
                 "このプロジェクトではトラッカーが利用できません。",
-                systemImage: "exclamationmark.triangle",
-                color: .orange
+                severity: .warning
             )
         } else {
             Picker("トラッカー", selection: $viewModel.draft.trackerId) {
@@ -107,10 +102,9 @@ struct IssueComposerView: View {
         }
 
         if metadata.priorities.isEmpty {
-            messageRow(
+            MessageRow(
                 "優先度の選択肢がありません。",
-                systemImage: "exclamationmark.triangle",
-                color: .orange
+                severity: .warning
             )
         } else {
             Picker("優先度", selection: $viewModel.draft.priorityId) {
@@ -120,12 +114,6 @@ struct IssueComposerView: View {
             }
             .disabled(!viewModel.canEditSelections)
         }
-    }
-
-    private func messageRow(_ text: String, systemImage: String, color: Color) -> some View {
-        Label(text, systemImage: systemImage)
-            .font(.callout)
-            .foregroundStyle(color)
     }
 
     private func message(for error: AppError) -> String {

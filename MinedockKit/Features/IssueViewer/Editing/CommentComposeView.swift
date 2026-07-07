@@ -4,29 +4,24 @@ struct CommentComposeView: View {
     @ObservedObject var session: CommentComposeSession
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
             TextEditor(text: $session.draft)
-                .font(.body.monospaced())
                 .frame(minHeight: 96)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.secondary.opacity(0.25))
-                )
+                .editorFieldStyle()
                 .disabled(session.saveState.isSaving)
 
             if let validationMessage = session.validationMessage {
-                messageRow(validationMessage, color: .orange)
+                MessageRow(validationMessage, severity: .warning)
             }
 
             if let error = session.saveState.error {
-                messageRow(EditingErrorText.message(for: error), color: .red)
+                MessageRow(EditingErrorText.message(for: error), severity: .error)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: DesignTokens.Spacing.md) {
                 Spacer()
                 if session.saveState.isSaving {
-                    ProgressView()
-                        .controlSize(.small)
+                    SavingIndicator()
                 }
                 Button(session.saveState.error == nil ? "送信" : "再試行") {
                     Task { await session.submit() }
@@ -35,14 +30,5 @@ struct CommentComposeView: View {
                 .disabled(session.saveState.isSaving)
             }
         }
-    }
-
-    private func messageRow(_ text: String, color: Color) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "exclamationmark.triangle")
-            Text(text)
-        }
-        .font(.callout)
-        .foregroundStyle(color)
     }
 }
