@@ -10,7 +10,10 @@ struct IssueComposerView: View {
             }
 
             Section("チケット") {
-                TextField("題名", text: $viewModel.draft.subject)
+                // macOS の grouped Form はラベル付き TextField の値を右寄せに描画するため、
+                // ラベルを隠しプレースホルダ表示にして左寄せにする
+                TextField("題名", text: $viewModel.draft.subject, prompt: Text("題名"))
+                    .labelsHidden()
                     .disabled(viewModel.saveState.isSaving)
 
                 TextEditor(text: $viewModel.draft.description)
