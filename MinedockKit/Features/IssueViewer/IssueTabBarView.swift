@@ -1,4 +1,9 @@
+import Foundation
 import SwiftUI
+
+private enum TabMetrics {
+    static let maxLabelWidth: CGFloat = 160
+}
 
 /// 開いているチケットタブのタブバー（要件 3.3）。
 ///
@@ -11,25 +16,38 @@ struct IssueTabBarView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
                 ForEach(viewModel.openTabs) { tab in
-                    tabButton(tab)
+                    IssueTabItemView(
+                        tab: tab,
+                        isActive: tab.id == viewModel.activeTabId,
+                        onSelect: {
+                            viewModel.activeTabId = tab.id
+                        },
+                        onClose: {
+                            if let onRequestCloseTab {
+                                onRequestCloseTab(tab.id)
+                            } else {
+                                viewModel.closeTab(tab.id)
+                            }
+                        }
+                    )
                 }
             }
             .padding(.horizontal, 4)
         }
     }
+}
 
-    private func tabButton(_ tab: IssueTab) -> some View {
+private struct IssueTabItemView: View {
+    @ObservedObject var tab: IssueTab
+    let isActive: Bool
+    let onSelect: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
         HStack(spacing: 4) {
-            Button("#\(tab.id)") {
-                viewModel.activeTabId = tab.id
-            }
-            .buttonStyle(.plain)
+            selectButton
             Button {
-                if let onRequestCloseTab {
-                    onRequestCloseTab(tab.id)
-                } else {
-                    viewModel.closeTab(tab.id)
-                }
+                onClose()
             } label: {
                 Image(systemName: "xmark.circle.fill")
             }
@@ -38,7 +56,44 @@ struct IssueTabBarView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(tab.id == viewModel.activeTabId ? Color.accentColor.opacity(0.2) : Color.clear)
+        .background(isActive ? Color.accentColor.opacity(0.2) : Color.clear)
         .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+
+    @ViewBuilder
+    private var selectButton: some View {
+        if let subject = displayedSubject {
+            Button {
+                onSelect()
+            } label: {
+                tabLabel
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("issueTab-\(tab.id)")
+            .help(subject)
+        } else {
+            Button {
+                onSelect()
+            } label: {
+                tabLabel
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("issueTab-\(tab.id)")
+        }
+    }
+
+    private var tabLabel: some View {
+        Text(tab.displayTitle)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: TabMetrics.maxLabelWidth, alignment: .leading)
+    }
+
+    private var displayedSubject: String? {
+        guard let issue = tab.detailState.value else { return nil }
+        guard !issue.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return issue.subject
     }
 }

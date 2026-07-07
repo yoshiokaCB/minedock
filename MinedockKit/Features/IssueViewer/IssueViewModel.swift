@@ -35,6 +35,15 @@ final class IssueTab: Identifiable, ObservableObject {
         self.id = id
     }
 
+    var displayTitle: String {
+        guard let issue = detailState.value else { return "#\(id)" }
+        let subject = issue.subject
+        guard !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return "#\(id)"
+        }
+        return subject
+    }
+
     var hasUnsavedChanges: Bool {
         (descriptionEdit?.hasUnsavedChanges ?? false)
             || (commentCompose?.hasUnsavedChanges ?? false)
