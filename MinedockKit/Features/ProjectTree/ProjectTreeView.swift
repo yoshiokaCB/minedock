@@ -22,6 +22,8 @@ struct ProjectTreeView: View {
             placeholder("サーバーを選択してください")
         case .loading:
             ProgressView()
+                .controlSize(.small)
+                .tint(DesignTokens.Colors.accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded:
             List {
@@ -44,7 +46,8 @@ struct ProjectTreeView: View {
 
     private func placeholder(_ text: String) -> some View {
         Text(text)
-            .foregroundStyle(.secondary)
+            .font(DesignTokens.Typography.body)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -75,6 +78,10 @@ private struct ProjectNodeRow: View {
             wikiSection
         } label: {
             Label(node.project.name, systemImage: "folder")
+                .font(DesignTokens.Typography.body)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .padding(.vertical, DesignTokens.Spacing.sm)
+                .padding(.horizontal, DesignTokens.Spacing.sm)
                 .contextMenu {
                     Button("新しいチケット") {
                         onCreateIssue(node.project)
@@ -116,7 +123,11 @@ private struct ProjectNodeRow: View {
                     onOpenIssue(issue.id)
                 } label: {
                     Label(issue.subject, systemImage: "doc.text")
+                        .font(DesignTokens.Typography.body)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, DesignTokens.Spacing.sm)
+                        .padding(.horizontal, DesignTokens.Spacing.sm)
                 }
                 .buttonStyle(.plain)
                 .task {
@@ -141,7 +152,11 @@ private struct ProjectNodeRow: View {
                     onOpenWiki(node.project.identifier, wiki.title)
                 } label: {
                     Label(wiki.title, systemImage: "book")
+                        .font(DesignTokens.Typography.body)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, DesignTokens.Spacing.sm)
+                        .padding(.horizontal, DesignTokens.Spacing.sm)
                 }
                 .buttonStyle(.plain)
             }
@@ -151,14 +166,12 @@ private struct ProjectNodeRow: View {
     }
 
     private func loadingRow(_ text: String) -> some View {
-        HStack(spacing: 6) {
-            ProgressView().controlSize(.small)
-            Text(text).foregroundStyle(.secondary)
-        }
+        LoadingRow(text)
+            .padding(.vertical, DesignTokens.Spacing.sm)
+            .padding(.horizontal, DesignTokens.Spacing.sm)
     }
 
     private func errorRow(_ text: String) -> some View {
-        Label(text, systemImage: "exclamationmark.triangle")
-            .foregroundStyle(.secondary)
+        MessageRow(text, severity: .warning)
     }
 }

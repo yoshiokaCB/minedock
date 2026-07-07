@@ -12,7 +12,7 @@ struct ServerSidebarView: View {
     @State private var isPresentingEditor = false
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: CGFloat.zero) {
             List {
                 Section("サーバー") {
                     ForEach(viewModel.servers) { server in
@@ -34,6 +34,8 @@ struct ServerSidebarView: View {
                     }
                 }
             }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
 
             Divider()
 
@@ -41,10 +43,12 @@ struct ServerSidebarView: View {
                 isPresentingEditor = true
             } label: {
                 Label("サーバーを追加", systemImage: "plus")
+                    .font(DesignTokens.Typography.body)
+                    .foregroundStyle(DesignTokens.Colors.accent)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.borderless)
-            .padding(8)
+            .padding(DesignTokens.Spacing.md)
         }
         .sheet(isPresented: $isPresentingEditor) {
             ServerEditView(viewModel: viewModel) {
@@ -60,20 +64,37 @@ private struct ServerRow: View {
     let isActive: Bool
 
     var body: some View {
-        HStack {
+        HStack(spacing: DesignTokens.Spacing.md) {
             Image(systemName: isActive ? "circle.inset.filled" : "circle")
-                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
-            VStack(alignment: .leading, spacing: 2) {
+                .font(DesignTokens.Typography.body)
+                .foregroundStyle(isActive ? DesignTokens.Colors.accent : DesignTokens.Colors.textSecondary)
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
                 Text(server.name)
-                    .fontWeight(isActive ? .semibold : .regular)
+                    .font(DesignTokens.Typography.body)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
                 Text(server.baseURL.host ?? server.baseURL.absoluteString)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(DesignTokens.Typography.caption)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
-            Spacer()
+            Spacer(minLength: DesignTokens.Spacing.md)
             Text(formatLabel)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(DesignTokens.Typography.chipLabel)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .padding(.vertical, DesignTokens.Spacing.xs)
+                .padding(.horizontal, DesignTokens.Spacing.sm)
+                .background(
+                    RoundedRectangle(cornerRadius: DesignTokens.Radius.small, style: .continuous)
+                        .fill(DesignTokens.Colors.chipNeutralBackground)
+                )
+        }
+        .padding(.vertical, DesignTokens.Spacing.sm)
+        .padding(.horizontal, DesignTokens.Spacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if isActive {
+                RoundedRectangle(cornerRadius: DesignTokens.Radius.medium, style: .continuous)
+                    .fill(DesignTokens.Colors.accentMuted)
+            }
         }
     }
 

@@ -11,14 +11,14 @@ struct ProjectTreePanelView: View {
     var onCreateIssue: (Project) -> Void = { _ in }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: CGFloat.zero) {
             Picker("", selection: tabBinding) {
                 Text("Redmine").tag(ProjectTreeTab.redmine)
                 Text("ローカルファイル").tag(ProjectTreeTab.localFiles)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(6)
+            .padding(DesignTokens.Spacing.md)
 
             Divider()
 
