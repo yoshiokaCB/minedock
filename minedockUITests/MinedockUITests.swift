@@ -12,6 +12,9 @@ final class MinedockUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app = XCUIApplication()
+        // 保存されたウィンドウ復元状態を無視して起動する。壊れた復元状態
+        // (ウィンドウ0個)が残っているとウィンドウが一切作られず全テストが失敗する。
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
     }
 
     override func tearDownWithError() throws {
