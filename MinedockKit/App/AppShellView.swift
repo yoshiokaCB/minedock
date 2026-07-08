@@ -62,7 +62,7 @@ struct AppShellView: View {
     // MARK: - 左ペイン
 
     private var sidebar: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: CGFloat.zero) {
             ProjectTreePanelView(
                 panel: coordinator.treePanelViewModel,
                 treeViewModel: coordinator.treeViewModel,
@@ -169,7 +169,7 @@ private struct CenterContentView: View {
     let onCancelCommentEdit: (IssueTab.ID) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: CGFloat.zero) {
             if !issueViewModel.openTabs.isEmpty {
                 IssueTabBarView(
                     viewModel: issueViewModel,
@@ -194,7 +194,8 @@ private struct CenterContentView: View {
 
     private var placeholder: some View {
         Text("項目を選択してください")
-            .foregroundStyle(.secondary)
+            .font(DesignTokens.Typography.body)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
