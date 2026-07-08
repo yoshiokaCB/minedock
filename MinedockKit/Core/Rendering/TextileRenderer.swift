@@ -54,22 +54,16 @@ struct TextileRenderer: ContentRenderer {
     static let contentSecurityPolicy =
         "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; font-src https: data:;"
 
-    /// テーマ別 CSS。ライト/ダークで背景・前景・リンク色を切替える。
+    /// テーマ別 CSS。DesignTokens の Web パレットから前景・リンク色を切替える。
     static func css(for theme: AppTheme) -> String {
-        switch theme {
-        case .light:
-            return """
-            body { background-color: #ffffff; color: #1a1a1a; font: -apple-system-body; margin: 12px; }
-            a { color: #0b66c3; }
-            h1, h2, h3, h4, h5, h6 { color: #111111; }
-            """
-        case .dark:
-            return """
-            body { background-color: #1e1e1e; color: #e8e8e8; font: -apple-system-body; margin: 12px; }
-            a { color: #5aa9ff; }
-            h1, h2, h3, h4, h5, h6 { color: #f5f5f5; }
-            """
-        }
+        let palette = DesignTokens.webPalette(for: theme)
+        let bodyMargin = Int(DesignTokens.Spacing.lg)
+        return """
+        :root { --minedock-fallback-background: \(palette.fallbackBackground); }
+        body { background-color: \(palette.background); color: \(palette.text); font: -apple-system-body; margin: \(bodyMargin)px; }
+        a { color: \(palette.link); }
+        h1, h2, h3, h4, h5, h6 { color: \(palette.heading); }
+        """
     }
 
     // MARK: - Textile -> HTML body conversion

@@ -160,4 +160,23 @@ final class WikiViewModelTests: XCTestCase {
         XCTAssertEqual(renderer.calls.count, 2)
         XCTAssertEqual(renderer.calls.last, .init(raw: "Hello", format: .markdown, theme: .dark))
     }
+
+    func testUpdateThemeReRendersTextileHTMLWithDarkPalette() async {
+        let service = StubWikiRedmineService()
+        service.wikiPageResults["Home"] = .success(page("Home", text: "h1. Hello\n\n\"Link\":https://example.com"))
+        let vm = WikiViewModel(redmineService: service, contentRenderer: TextileRenderer(), theme: .light)
+        vm.activate(context: .stub(contentFormat: .textile))
+
+        await vm.load(projectId: "proj", title: "Home")
+        vm.updateTheme(.dark)
+
+        guard case let .html(html)? = vm.state.value?.renderedBody.content else {
+            return XCTFail("textile は html 描画になるべき")
+        }
+
+        let palette = DesignTokens.webPalette(for: .dark)
+        XCTAssertTrue(html.contains(palette.text), "テーマ切替後の本文色はダークパレットを含むべき")
+        XCTAssertTrue(html.contains(palette.heading), "テーマ切替後の見出し色はダークパレットを含むべき")
+        XCTAssertTrue(html.contains(palette.link), "テーマ切替後のリンク色はダークパレットを含むべき")
+    }
 }

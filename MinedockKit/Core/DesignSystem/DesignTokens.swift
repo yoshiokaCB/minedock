@@ -90,6 +90,7 @@ internal enum DesignTokens {
         case .light:
             return WebPalette(
                 background: "transparent",
+                fallbackBackground: "#ffffff",
                 text: "#1a1a1a",
                 heading: "#111111",
                 link: "#0b66c3"
@@ -97,6 +98,7 @@ internal enum DesignTokens {
         case .dark:
             return WebPalette(
                 background: "transparent",
+                fallbackBackground: "#1e1e1e",
                 text: "#e8e8e8",
                 heading: "#f5f5f5",
                 link: "#5aa9ff"
@@ -118,6 +120,7 @@ internal enum DesignTokens {
 /// CSS 注入用のカラーパレット値オブジェクト。
 internal struct WebPalette: Equatable {
     internal let background: String
+    internal let fallbackBackground: String
     internal let text: String
     internal let heading: String
     internal let link: String

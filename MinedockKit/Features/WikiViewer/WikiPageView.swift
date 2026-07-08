@@ -12,7 +12,8 @@ struct WikiPageView: View {
         switch viewModel.state {
         case .idle:
             Text("チケットまたは Wiki ページを選択してください")
-                .foregroundStyle(.secondary)
+                .font(DesignTokens.Typography.body)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loading:
             ProgressView()
@@ -26,14 +27,19 @@ struct WikiPageView: View {
 
     private func loaded(_ rendered: RenderedWikiPage) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(rendered.page.title).font(.title2).bold()
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.lg) {
+                Text(rendered.page.title)
+                    .font(DesignTokens.Typography.pageTitle)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
                 metadata(rendered.page)
-                Divider()
-                body(rendered.renderedBody)
+                Card {
+                    body(rendered.renderedBody)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
+            .padding(DesignTokens.Spacing.xl)
         }
     }
 
@@ -59,26 +65,30 @@ struct WikiPageView: View {
     }
 
     private func metadata(_ page: WikiPage) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
             if let author = page.author { field("更新者", author) }
             if let updatedOn = page.updatedOn {
                 field("最終更新", Self.dateFormatter.string(from: updatedOn))
             }
         }
-        .font(.callout)
+        .font(DesignTokens.Typography.caption)
+        .foregroundStyle(DesignTokens.Colors.textSecondary)
     }
 
     private func field(_ label: String, _ value: String) -> some View {
-        HStack(spacing: 6) {
-            Text(label).foregroundStyle(.secondary)
+        HStack(spacing: DesignTokens.Spacing.sm) {
+            Text(label)
             Text(value)
         }
     }
 
     private var errorView: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: DesignTokens.Spacing.md) {
             Image(systemName: "exclamationmark.triangle")
-            Text("Wiki ページの読み込みに失敗しました").foregroundStyle(.secondary)
+                .foregroundStyle(DesignTokens.Colors.warning)
+            Text("Wiki ページの読み込みに失敗しました")
+                .font(DesignTokens.Typography.body)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
             Button("再読み込み") {
                 Task { await viewModel.reload() }
             }

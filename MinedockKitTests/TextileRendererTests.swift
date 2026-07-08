@@ -33,6 +33,20 @@ final class TextileRendererTests: XCTestCase {
         XCTAssertTrue(dark.contains("#1e1e1e"), "ダークは暗い背景を持つべき")
     }
 
+    func testCSSInjectsTokenPaletteAndTransparentBackground() {
+        for theme in AppTheme.allCases {
+            let palette = DesignTokens.webPalette(for: theme)
+            let css = TextileRenderer.css(for: theme)
+
+            XCTAssertTrue(css.contains("color: \(palette.text)"), "本文色は WebPalette 由来であるべき")
+            XCTAssertTrue(css.contains("color: \(palette.heading)"), "見出し色は WebPalette 由来であるべき")
+            XCTAssertTrue(css.contains("color: \(palette.link)"), "リンク色は WebPalette 由来であるべき")
+            XCTAssertTrue(css.contains("background-color: transparent"), "本文背景は透過であるべき")
+        }
+
+        XCTAssertNotEqual(TextileRenderer.css(for: .light), TextileRenderer.css(for: .dark))
+    }
+
     // MARK: - CSP / セキュリティ
 
     func testHTMLContainsContentSecurityPolicyMeta() {
