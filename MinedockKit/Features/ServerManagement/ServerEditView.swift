@@ -36,14 +36,12 @@ struct ServerEditView: View {
             }
 
             if let warning = viewModel.warning {
-                Label(warning, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
+                MessageRow(warning, severity: .warning)
             }
 
             if let error = viewModel.saveState.error {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(message(for: error), systemImage: "xmark.octagon")
-                        .foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
+                    MessageRow(message(for: error), severity: .error)
                     Button("再試行") {
                         Task { await viewModel.retrySave() }
                     }
@@ -60,9 +58,10 @@ struct ServerEditView: View {
                     }
                 } label: {
                     if viewModel.saveState.isLoading {
-                        ProgressView()
+                        SavingIndicator()
                     } else {
-                        Text("接続テストして保存")
+                        Label("接続テストして保存", systemImage: "checkmark.circle")
+                            .foregroundStyle(DesignTokens.Colors.accent)
                     }
                 }
                 .disabled(viewModel.saveState.isLoading)
@@ -70,7 +69,7 @@ struct ServerEditView: View {
             }
         }
         .formStyle(.grouped)
-        .padding()
+        .padding(DesignTokens.Spacing.xl)
         .frame(minWidth: 360)
     }
 
