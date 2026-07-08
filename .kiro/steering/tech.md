@@ -4,6 +4,8 @@
 
 macOS ネイティブアプリケーション。Swift を主言語とし、Apple の標準フレームワークを活用する。
 
+Redmine REST API のクライアントとして動作する。HTTP 層（`RedmineAPIClient`）は GET に加えて **POST / PUT（JSON ボディ）による書き込み**をサポートし、その上の `RedmineService` がキャッシュ込みの読み取り＋書き込みファサード（説明文更新・コメント追加/編集・チケット作成）を提供する。認証は API キー、資格情報は Keychain（`Core/Security`）に保存する。
+
 ## Core Technologies
 
 - **Language**: Swift
@@ -24,6 +26,11 @@ macOS ネイティブアプリケーション。Swift を主言語とし、Apple
 - `force unwrap (!)` は極力避け、`guard let` / `if let` / `Result` 型を使う
 - `async/await` を優先し、コールバックベースの非同期処理は最小化する
 
+### UI スタイル
+- 色・フォント・余白・角丸は **`DesignTokens`（`Core/DesignSystem`）を参照**し、View にリテラル値をハードコードしない
+- チップ・カード・エディタ欄・メッセージ行などの繰り返し UI は `Core/DesignSystem` の共有コンポーネント／ViewModifier（`Chips` / `Card` / `SharedStyles`）を使う
+- ライト/ダークは `DesignTokens.dynamicColor` によるダイナミックカラーで追従させる（テーマ分岐を View に書かない）
+
 ### Code Quality
 - Swift コンパイラの警告はゼロを目指す
 - `SwiftLint` の導入を推奨（設定は `.swiftlint.yml` で管理）
@@ -31,6 +38,8 @@ macOS ネイティブアプリケーション。Swift を主言語とし、Apple
 ### Testing
 - XCTest による単体テスト・UIテストを基本とする
 - テストターゲットはメインターゲットと分離して管理する
+- ネットワーク層の単体・統合テストは `MockURLProtocol` で HTTP をスタブする（実サーバー不要・高速）
+- XCUITest（`minedockUITests`）は **ローカル Docker 上の Redmine を前提とした実サーバー受け入れテスト**。GUI セッションが必要で、ウィンドウ復元状態の破損対策として `-ApplePersistenceIgnoreState` を適用済み
 
 ## Development Environment
 
@@ -60,6 +69,9 @@ xcodebuild test -project minedock.xcodeproj -scheme minedock -destination 'platf
 - **ネイティブ優先**: Electron や Web 技術ではなく、Swift による完全ネイティブ実装を選択
 - **SPM 優先**: 依存管理には CocoaPods より Swift Package Manager を優先する
 - **非同期処理**: Swift Concurrency（async/await, Actor）を標準とする
+- **キャッシュ戦略**: 読み取りは TTL 付きキャッシュ（`CacheStore`、キーは serverId + identifier）。**書き込み成功時は関連する一覧キャッシュを identifier プレフィックスで失効**（`invalidate(serverId:identifierPrefix:)`）し、詳細は再取得して整合させる
+- **競合検知**: 編集の保存は楽観的に行い、サーバー側更新との競合を検知した場合はユーザーに上書き確認を出す（`ConflictPrompt`）
 
 ---
 _Document standards and patterns, not every dependency_
+_Last updated: 2026-07-08 — 書き込み API・キャッシュ失効・DesignSystem・テスト戦略（MockURLProtocol / Docker Redmine UITest）を追記_

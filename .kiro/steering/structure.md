@@ -26,14 +26,19 @@
 **Example**: `minedockApp.swift`, `minedock.entitlements`
 
 ### フレームワークルート / 共有コンポーネント
-**Location**: `/MinedockKit/`（`App/`, `Core/` 配下に `Models/` `Common/` `Redmine/` `Security/` `Persistence/` `Rendering/` など）  
+**Location**: `/MinedockKit/`（`App/`, `Core/` 配下に `Models/` `Common/` `Redmine/` `Security/` `Persistence/` `Rendering/` `DesignSystem/` など）  
 **Purpose**: 複数機能にまたがる共通ロジック・Service・横断的 UI、アプリ統合（`App/`）。  
 **Example**: `MinedockKit/Core/Redmine/RedmineService.swift`, `MinedockKit/App/AppShellView.swift`
 
+### デザインシステム
+**Location**: `/MinedockKit/Core/DesignSystem/`  
+**Purpose**: デザイントークン（色・タイポグラフィ・余白・角丸）と共有 UI プリミティブ（チップ・カード・共有スタイル）。機能側の View はここを参照し、スタイル値をハードコードしない。  
+**Example**: `DesignTokens.swift`, `Chips.swift`, `Card.swift`, `SharedStyles.swift`
+
 ### 機能モジュール
 **Location**: `/MinedockKit/Features/<FeatureName>/`  
-**Purpose**: 各機能に関連する View / ViewModel をまとめる（フィーチャーファースト）。  
-**Example**: `/MinedockKit/Features/IssueViewer/IssueViewModel.swift`, `IssueDetailView.swift`
+**Purpose**: 各機能に関連する View / ViewModel をまとめる（フィーチャーファースト）。機能内でまとまりが大きくなる場合はサブドメインごとにサブディレクトリを切る（例: `IssueViewer/Editing/` に編集セッション＋エディタ View を集約）。  
+**Example**: `/MinedockKit/Features/IssueViewer/IssueViewModel.swift`, `IssueDetailView.swift`, `/MinedockKit/Features/IssueViewer/Editing/DescriptionEditSession.swift`
 
 ### テスト
 **Location**: `/MinedockKitTests/`（単体・統合）, `/minedockUITests/`（UI）  
@@ -60,5 +65,13 @@
 - **`List`/`DisclosureGroup` 内の行アクションは `onTapGesture` が吸われる**ことがある。行のタップ操作は `Button`（`.buttonStyle(.plain)`）で実装する。
 - 状態の初期値 `.idle` を `.loading` と同じスピナーで描画しない。`.idle` は**プレースホルダ**、`.loading` のみスピナーにする。
 
+### 編集 UI のパターン（issue-editing で確立）
+
+- **編集セッションパターン**: 編集単位ごとに `ObservableObject` の `*Session`（例: `DescriptionEditSession`, `CommentEditSession`, `CommentComposeSession`）を作り、`draft` / `SaveState` / `conflictPrompt` / `hasUnsavedChanges` を保持する。View はセッションを `@ObservedObject` し、保存ロジックはセッションが Service を呼ぶ。
+- **保存状態は `SaveState`（`Core/Common`）** で表現する（`idle` / `saving` / `failed`）。読み取りの `LoadState` と混ぜない。
+- **未保存変更の破棄確認は `AppCoordinator` に集約**する。各セッション/VM は `hasUnsavedChanges` を公開し、タブ切替・クローズ等の遷移時に `PendingDiscard` を立てて確認ダイアログを出す。ウィンドウクローズ／アプリ終了は `WindowDiscardGate`（`NSWindowDelegate` を割り込ませる）でゲートする。
+- 破棄確認のような**遷移ゲートは呼び出し側で分岐させず、調停メソッド 1 箇所で判定**する（ゲート漏れ防止）。
+
 ---
 _Document patterns, not file trees. New files following patterns shouldn't require updates_
+_Last updated: 2026-07-08 — DesignSystem ディレクトリ・機能内サブディレクトリ・編集セッション/破棄確認パターンを追記_
