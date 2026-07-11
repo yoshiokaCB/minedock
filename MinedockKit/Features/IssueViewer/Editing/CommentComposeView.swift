@@ -5,10 +5,12 @@ struct CommentComposeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
-            TextEditor(text: $session.draft)
-                .frame(minHeight: 96)
-                .editorFieldStyle()
-                .disabled(session.saveState.isSaving)
+            EditorPreviewContainer(text: session.draft, format: session.contentFormat, minHeight: 96) {
+                TextEditor(text: $session.draft)
+                    .frame(minHeight: 96)
+                    .editorFieldStyle()
+                    .disabled(session.saveState.isSaving)
+            }
 
             if let validationMessage = session.validationMessage {
                 MessageRow(validationMessage, severity: .warning)
