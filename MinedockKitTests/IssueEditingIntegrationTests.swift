@@ -125,4 +125,103 @@ final class IssueEditingIntegrationTests: XCTestCase {
         XCTAssertEqual(session.draft, "修正後コメント")
         XCTAssertTrue(session.hasUnsavedChanges)
     }
+
+    // MARK: - タスク 7.1: 未保存変更判定とプレビューの非干渉（要件 5.1）
+
+    /// draft 参照・contentFormat 参照・PreviewDisplayState.make 呼び出しからなる
+    /// 「プレビュー相当の読み取り操作」。draft を書き換えず、副作用を持たない。
+    private func performPreviewEquivalentRead(
+        draft: String,
+        format: ContentFormat,
+        renderer: ContentRenderer
+    ) {
+        _ = PreviewDisplayState.make(text: draft, format: format, theme: .light, renderer: renderer)
+    }
+
+    func testDescriptionEditSessionUnsavedChangesSurviveAcrossPreviewRead() async throws {
+        MockURLProtocol.handler = { _ in
+            (200, Data(self.issueJSON(journals: [(7, "既存コメント")]).utf8))
+        }
+        let service = makeService()
+        let (vm, renderer) = makeViewModel(service: service)
+
+        await vm.openIssue(42)
+        let tab = try XCTUnwrap(vm.openTabs.first)
+        vm.beginDescriptionEdit(tabId: tab.id)
+        let session = try XCTUnwrap(tab.descriptionEdit)
+
+        session.draft = "変更後の説明文"
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        // プレビュー相当の読み取り操作（draft / contentFormat の参照 + レンダリング）を挟む。
+        performPreviewEquivalentRead(draft: session.draft, format: session.contentFormat, renderer: renderer)
+
+        // 読み取り操作の前後で draft・未保存判定が変化しない。
+        XCTAssertEqual(session.draft, "変更後の説明文")
+        XCTAssertTrue(session.hasUnsavedChanges)
+    }
+
+    func testCommentComposeSessionUnsavedChangesSurviveAcrossPreviewRead() async throws {
+        MockURLProtocol.handler = { _ in
+            (200, Data(self.issueJSON(journals: [(7, "既存コメント")]).utf8))
+        }
+        let service = makeService()
+        let (vm, renderer) = makeViewModel(service: service)
+
+        await vm.openIssue(42)
+        let tab = try XCTUnwrap(vm.openTabs.first)
+        let session = try XCTUnwrap(tab.commentCompose, "詳細取得後にコメント追加セッションが常設される")
+
+        session.draft = "下書きコメント"
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        performPreviewEquivalentRead(draft: session.draft, format: session.contentFormat, renderer: renderer)
+
+        XCTAssertEqual(session.draft, "下書きコメント")
+        XCTAssertTrue(session.hasUnsavedChanges)
+    }
+
+    func testCommentEditSessionUnsavedChangesSurviveAcrossPreviewRead() async throws {
+        MockURLProtocol.handler = { _ in
+            (200, Data(self.issueJSON(journals: [(7, "既存コメント")]).utf8))
+        }
+        let service = makeService()
+        let (vm, renderer) = makeViewModel(service: service)
+
+        await vm.openIssue(42)
+        let tab = try XCTUnwrap(vm.openTabs.first)
+        vm.beginCommentEdit(tabId: tab.id, journalId: 7)
+        let session = try XCTUnwrap(tab.commentEdit)
+
+        session.draft = "編集後コメント"
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        performPreviewEquivalentRead(draft: session.draft, format: session.contentFormat, renderer: renderer)
+
+        XCTAssertEqual(session.draft, "編集後コメント")
+        XCTAssertTrue(session.hasUnsavedChanges)
+    }
+
+    func testIssueComposerViewModelUnsavedChangesSurviveAcrossPreviewRead() {
+        let service = makeService()
+        let renderer = RecordingContentRenderer()
+        let project = Project(id: 9, identifier: "alpha", name: "Alpha")
+        let viewModel = IssueComposerViewModel(
+            project: project,
+            context: .stub(),
+            service: service
+        )
+
+        viewModel.draft.description = "新規チケットの説明文"
+        XCTAssertTrue(viewModel.hasUnsavedChanges)
+
+        performPreviewEquivalentRead(
+            draft: viewModel.draft.description,
+            format: viewModel.contentFormat,
+            renderer: renderer
+        )
+
+        XCTAssertEqual(viewModel.draft.description, "新規チケットの説明文")
+        XCTAssertTrue(viewModel.hasUnsavedChanges)
+    }
 }

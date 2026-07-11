@@ -19,6 +19,41 @@ final class IssueEditingSessionTests: XCTestCase {
         )
     }
 
+    func testDescriptionEditSessionExposesContentFormatFromContext() {
+        let context = RedmineServerContext.stub(contentFormat: .textile)
+        let session = DescriptionEditSession(
+            issue: issue(),
+            context: context,
+            service: StubIssueRedmineService()
+        )
+
+        XCTAssertEqual(session.contentFormat, context.contentFormat)
+    }
+
+    func testCommentComposeSessionExposesContentFormatFromContext() {
+        let context = RedmineServerContext.stub(contentFormat: .textile)
+        let session = CommentComposeSession(
+            issueId: 1,
+            context: context,
+            service: StubIssueRedmineService()
+        )
+
+        XCTAssertEqual(session.contentFormat, context.contentFormat)
+    }
+
+    func testCommentEditSessionExposesContentFormatFromContext() {
+        let context = RedmineServerContext.stub(contentFormat: .textile)
+        let journal = Journal(id: 10, author: nil, notes: "Old", createdOn: nil)
+        let session = CommentEditSession(
+            issueId: 1,
+            journal: journal,
+            context: context,
+            service: StubIssueRedmineService()
+        )
+
+        XCTAssertEqual(session.contentFormat, context.contentFormat)
+    }
+
     func testDescriptionSaveChecksConflictThenSaves() async {
         let timestamp = Date(timeIntervalSince1970: 100)
         let original = issue(updatedOn: timestamp)

@@ -17,10 +17,12 @@ struct IssueComposerView: View {
                     .font(DesignTokens.Typography.body)
                     .disabled(viewModel.saveState.isSaving)
 
-                TextEditor(text: $viewModel.draft.description)
-                    .frame(minHeight: 140)
-                    .editorFieldStyle()
-                    .disabled(viewModel.saveState.isSaving)
+                EditorPreviewContainer(text: viewModel.draft.description, format: viewModel.contentFormat, minHeight: 140) {
+                    TextEditor(text: $viewModel.draft.description)
+                        .frame(minHeight: 140)
+                        .editorFieldStyle()
+                        .disabled(viewModel.saveState.isSaving)
+                }
             }
 
             Section("選択肢") {

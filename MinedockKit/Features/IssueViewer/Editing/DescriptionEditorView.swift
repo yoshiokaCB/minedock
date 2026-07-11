@@ -6,11 +6,13 @@ struct DescriptionEditorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
-            TextEditor(text: $session.draft)
-                .frame(minHeight: 180)
-                .editorFieldStyle()
-                .disabled(session.saveState.isSaving)
-                .accessibilityIdentifier("descriptionEditorField")
+            EditorPreviewContainer(text: session.draft, format: session.contentFormat, minHeight: 180) {
+                TextEditor(text: $session.draft)
+                    .frame(minHeight: 180)
+                    .editorFieldStyle()
+                    .disabled(session.saveState.isSaving)
+                    .accessibilityIdentifier("descriptionEditorField")
+            }
 
             if let error = session.saveState.error {
                 MessageRow(EditingErrorText.message(for: error), severity: .error)
