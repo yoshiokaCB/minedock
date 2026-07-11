@@ -7,6 +7,7 @@ import SwiftUI
 /// アプリ scene の `.commands` に取り付けて使用する。
 public struct ShellCommands: Commands {
     @FocusedValue(\.appCoordinator) private var coordinator
+    @FocusedValue(\.editorPreviewToggle) private var editorPreviewToggle
 
     public init() {}
 
@@ -35,6 +36,12 @@ public struct ShellCommands: Commands {
                 Task { await coordinator.reloadActive() }
             }
             .keyboardShortcut("r", modifiers: [.command])
+
+            Button("編集 / プレビューを切り替え") {
+                editorPreviewToggle?.toggle()
+            }
+            .keyboardShortcut("p", modifiers: [.command, .shift])
+            .disabled(editorPreviewToggle == nil)
         }
     }
 }

@@ -33,6 +33,8 @@ final class CommentEditSession: ObservableObject {
         self.draft = journal.notes
     }
 
+    var contentFormat: ContentFormat { context.contentFormat }
+
     var hasUnsavedChanges: Bool {
         draft != initialNotes
     }

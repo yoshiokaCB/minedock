@@ -23,6 +23,8 @@ final class CommentComposeSession: ObservableObject {
         self.issueId = issueId
     }
 
+    var contentFormat: ContentFormat { context.contentFormat }
+
     var hasUnsavedChanges: Bool {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

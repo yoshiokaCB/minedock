@@ -6,6 +6,17 @@ final class IssueComposerViewModelTests: XCTestCase {
     private let context = RedmineServerContext.stub()
     private let project = Project(id: 9, identifier: "alpha", name: "Alpha")
 
+    func testExposesContentFormatFromContext() {
+        let context = RedmineServerContext.stub(contentFormat: .textile)
+        let viewModel = IssueComposerViewModel(
+            project: project,
+            context: context,
+            service: StubIssueComposerRedmineService()
+        )
+
+        XCTAssertEqual(viewModel.contentFormat, context.contentFormat)
+    }
+
     func testLoadMetadataSelectsFirstTrackerAndDefaultPriority() async {
         let metadata = IssueCreationMetadata(
             trackers: [

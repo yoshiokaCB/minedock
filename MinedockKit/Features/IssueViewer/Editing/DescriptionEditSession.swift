@@ -28,6 +28,8 @@ final class DescriptionEditSession: ObservableObject {
         self.draft = issue.description
     }
 
+    var contentFormat: ContentFormat { context.contentFormat }
+
     var hasUnsavedChanges: Bool {
         draft != initialDescription
     }

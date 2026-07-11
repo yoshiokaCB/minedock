@@ -28,6 +28,8 @@ final class IssueComposerViewModel: ObservableObject {
         self.draft = IssueDraft(projectIdentifier: project.identifier)
     }
 
+    var contentFormat: ContentFormat { context.contentFormat }
+
     var hasUnsavedChanges: Bool {
         !draft.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !draft.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
