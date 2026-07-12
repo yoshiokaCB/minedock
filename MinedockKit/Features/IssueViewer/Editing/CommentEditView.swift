@@ -4,6 +4,8 @@ struct CommentEditView: View {
     @ObservedObject var session: CommentEditSession
     let onCancel: () -> Void
 
+    @State private var proposalSession: AIProposalSession?
+
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
             EditorPreviewContainer(
@@ -34,6 +36,10 @@ struct CommentEditView: View {
                 .buttonStyle(.plain)
                 .disabled(session.saveState.isSaving)
 
+                AIAssistControls { action in
+                    proposalSession = session.makeProposalSession(action: action)
+                }
+
                 Spacer()
 
                 if session.saveState.isSaving {
@@ -59,6 +65,7 @@ struct CommentEditView: View {
                 session.cancelOverwrite()
             }
         }
+        .aiProposalSheet($proposalSession)
     }
 
     private var conflictBinding: Binding<Bool> {

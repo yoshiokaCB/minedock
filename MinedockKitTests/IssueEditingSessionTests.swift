@@ -140,6 +140,85 @@ final class IssueEditingSessionTests: XCTestCase {
         XCTAssertFalse(session.hasUnsavedChanges)
     }
 
+    func testDescriptionEditSessionAIProposalPendingAffectsUnsavedChanges() {
+        let session = DescriptionEditSession(
+            issue: issue(description: "Body"),
+            context: context,
+            service: StubIssueRedmineService()
+        )
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+
+        session.aiProposalHasPendingChanges = true
+
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        session.aiProposalHasPendingChanges = false
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+    }
+
+    func testCommentEditSessionAIProposalPendingAffectsUnsavedChanges() {
+        let journal = Journal(id: 10, author: nil, notes: "Old", createdOn: nil)
+        let session = CommentEditSession(
+            issueId: 1,
+            journal: journal,
+            context: context,
+            service: StubIssueRedmineService()
+        )
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+
+        session.aiProposalHasPendingChanges = true
+
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        session.aiProposalHasPendingChanges = false
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+    }
+
+    func testCommentComposeSessionAIProposalPendingAffectsUnsavedChanges() {
+        let session = CommentComposeSession(
+            issueId: 1,
+            context: context,
+            service: StubIssueRedmineService()
+        )
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+
+        session.aiProposalHasPendingChanges = true
+
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        session.aiProposalHasPendingChanges = false
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+    }
+
+    func testDescriptionEditSessionProposalApplyReplacesDraftAndClearsPending() {
+        let session = DescriptionEditSession(
+            issue: issue(description: "Body"),
+            context: context,
+            service: StubIssueRedmineService()
+        )
+
+        let proposal = session.makeProposalSession(action: .proofread)
+        XCTAssertEqual(proposal.originalText, "Body")
+
+        // 未確定通知の橋渡し（onPendingChanged → aiProposalHasPendingChanges）
+        proposal.onPendingChanged?(true)
+        XCTAssertTrue(session.aiProposalHasPendingChanges)
+
+        // 適用（onApply → draft 置換、通常の未保存変更として扱われる）
+        proposal.onApply?("Proofread body")
+        proposal.onPendingChanged?(false)
+
+        XCTAssertEqual(session.draft, "Proofread body")
+        XCTAssertFalse(session.aiProposalHasPendingChanges)
+        XCTAssertTrue(session.hasUnsavedChanges)
+    }
+
     func testDescriptionSaveChecksConflictThenSaves() async {
         let timestamp = Date(timeIntervalSince1970: 100)
         let original = issue(updatedOn: timestamp)

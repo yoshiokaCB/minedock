@@ -224,7 +224,8 @@ final class IssueViewModel: ObservableObject {
         let session = DescriptionEditSession(
             issue: issue,
             context: context,
-            service: redmineService
+            service: redmineService,
+            aiService: aiService
         )
         session.onSaved = { [weak self, weak tab] issue in
             guard let self, let tab else { return }
@@ -251,7 +252,8 @@ final class IssueViewModel: ObservableObject {
             issueId: issue.id,
             journal: journal,
             context: context,
-            service: redmineService
+            service: redmineService,
+            aiService: aiService
         )
         session.onSaved = { [weak self, weak tab] issue in
             guard let self, let tab else { return }
@@ -280,7 +282,8 @@ final class IssueViewModel: ObservableObject {
         let session = CommentComposeSession(
             issueId: issue.id,
             context: context,
-            service: redmineService
+            service: redmineService,
+            aiService: aiService
         )
         session.onSaved = { [weak self, weak tab] issue in
             guard let self, let tab else { return }
