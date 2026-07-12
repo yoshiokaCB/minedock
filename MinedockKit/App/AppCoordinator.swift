@@ -343,7 +343,8 @@ final class AppCoordinator: ObservableObject {
         let viewModel = IssueComposerViewModel(
             project: project,
             context: context,
-            service: redmineService
+            service: redmineService,
+            aiService: aiService
         )
         viewModel.onCreated = { [weak self] issue in
             guard let self else { return }

@@ -2,12 +2,19 @@ import SwiftUI
 
 struct IssueComposerView: View {
     @ObservedObject var viewModel: IssueComposerViewModel
+    /// 説明文欄で選択された AI アクションの提案セッション（提示中のみ保持）。
+    @State private var descriptionProposalSession: AIProposalSession?
 
     var body: some View {
         Form {
             Section("作成先") {
                 Text(viewModel.project.name)
             }
+
+            AIDraftAssistSection(
+                session: viewModel.draftAssistSession,
+                isBusy: viewModel.saveState.isSaving
+            )
 
             Section("チケット") {
                 // macOS の grouped Form はラベル付き TextField の値を右寄せに描画するため、
@@ -30,6 +37,12 @@ struct IssueComposerView: View {
                         .disabled(viewModel.saveState.isSaving)
                         .accessibilityIdentifier("composerDescriptionField")
                 }
+
+                // 説明文欄への AI アクション（校正/文体/言い換え）。AI OFF 時は自動的に非表示。
+                AIAssistControls { action in
+                    descriptionProposalSession = viewModel.makeDescriptionProposalSession(action: action)
+                }
+                .disabled(viewModel.saveState.isSaving)
             }
 
             Section("選択肢") {
@@ -71,6 +84,22 @@ struct IssueComposerView: View {
         .task {
             await viewModel.loadMetadata()
         }
+        .sheet(isPresented: descriptionProposalPresented) {
+            if let session = descriptionProposalSession {
+                AIProposalReviewSheet(session: session)
+            }
+        }
+    }
+
+    private var descriptionProposalPresented: Binding<Bool> {
+        Binding(
+            get: { descriptionProposalSession != nil },
+            set: { newValue in
+                if !newValue {
+                    descriptionProposalSession = nil
+                }
+            }
+        )
     }
 
     @ViewBuilder
@@ -146,5 +175,140 @@ struct IssueComposerView: View {
         case .unknown(let detail):
             return detail
         }
+    }
+}
+
+/// AI 下書き支援欄（短い記述 → 件名・説明文を生成）。AI ON のときのみ表示する（要件 1.5, 7.1）。
+private struct AIDraftAssistSection: View {
+    @EnvironmentObject private var settingsController: AISettingsController
+    @ObservedObject var session: IssueDraftAssistSession
+    /// チケット作成の保存中は入力・生成を無効化する。
+    let isBusy: Bool
+
+    var body: some View {
+        if settingsController.isEnabled {
+            Section("AI 下書き支援") {
+                // ラベル付き TextField の右寄せを避けるためラベルを隠しプレースホルダにする
+                TextField(
+                    "短い記述",
+                    text: $session.brief,
+                    prompt: Text("実現したいことを短く記述")
+                )
+                .labelsHidden()
+                .font(DesignTokens.Typography.body)
+                .disabled(isBusy || isStreaming)
+                .accessibilityIdentifier("aiDraftBriefField")
+
+                HStack(alignment: .center, spacing: DesignTokens.Spacing.md) {
+                    Label("この内容は AWS Bedrock に送信されます", systemImage: "cloud")
+                        .font(DesignTokens.Typography.caption)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .accessibilityIdentifier("aiDraftTransferNotice")
+
+                    Spacer()
+
+                    Button {
+                        Task { await session.generate() }
+                    } label: {
+                        Label(regenerationLabel, systemImage: "sparkles")
+                    }
+                    .disabled(isBusy || isStreaming)
+                    .accessibilityIdentifier("aiDraftGenerateButton")
+                }
+
+                if isStreaming {
+                    HStack(alignment: .center, spacing: DesignTokens.Spacing.sm) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(DesignTokens.Colors.accent)
+                        Text("受信中")
+                            .font(DesignTokens.Typography.caption)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+
+                        Spacer()
+
+                        Button {
+                            session.cancel()
+                        } label: {
+                            Label("中断", systemImage: "xmark.circle")
+                        }
+                        .accessibilityIdentifier("aiDraftCancelButton")
+                    }
+                }
+
+                if let previewText {
+                    Text(previewText.isEmpty ? "受信中..." : previewText)
+                        .font(DesignTokens.Typography.editorBody)
+                        .foregroundStyle(
+                            previewText.isEmpty
+                                ? DesignTokens.Colors.textSecondary
+                                : DesignTokens.Colors.textPrimary
+                        )
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("aiDraftPreviewText")
+                }
+
+                if isCompleted {
+                    HStack(alignment: .center, spacing: DesignTokens.Spacing.md) {
+                        Spacer()
+
+                        Button(role: .cancel) {
+                            session.discard()
+                        } label: {
+                            Label("破棄", systemImage: "trash")
+                        }
+                        .accessibilityIdentifier("aiDraftDiscardButton")
+
+                        Button {
+                            session.apply()
+                        } label: {
+                            Label("適用", systemImage: "checkmark")
+                        }
+                        .accessibilityIdentifier("aiDraftApplyButton")
+                    }
+                }
+
+                if let errorMessage {
+                    MessageRow(errorMessage, severity: .error)
+                        .accessibilityIdentifier("aiDraftErrorMessage")
+                }
+
+                if let validationMessage = session.validationMessage {
+                    MessageRow(validationMessage, severity: .warning)
+                        .accessibilityIdentifier("aiDraftValidationMessage")
+                }
+            }
+        }
+    }
+
+    private var regenerationLabel: String {
+        (isCompleted || errorMessage != nil) ? "再生成" : "生成"
+    }
+
+    private var isStreaming: Bool {
+        if case .streaming = session.phase { return true }
+        return false
+    }
+
+    private var isCompleted: Bool {
+        if case .completed = session.phase { return true }
+        return false
+    }
+
+    private var previewText: String? {
+        switch session.phase {
+        case .streaming(let partial):
+            return partial
+        case .completed(let text):
+            return text
+        case .idle, .failed:
+            return nil
+        }
+    }
+
+    private var errorMessage: String? {
+        guard case .failed(let error) = session.phase else { return nil }
+        return AIErrorText.message(for: error)
     }
 }

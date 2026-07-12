@@ -7,26 +7,39 @@ final class IssueComposerViewModel: ObservableObject {
 
     private let context: RedmineServerContext
     private let service: RedmineService
+    private let aiService: AIService
     private var baselineTrackerId: Int?
     private var baselinePriorityId: Int?
 
     @Published var draft: IssueDraft
     @Published var expandedEditorHasUnappliedChanges: Bool = false
+    /// AI 下書き支援（IssueDraftAssistSession）が未確定の提案を保持している間 true。
+    @Published var aiDraftHasPendingChanges: Bool = false
+    /// 説明文欄の AI 提案（AIProposalSession）が未確定の間 true。
+    @Published var aiProposalHasPendingChanges: Bool = false
     @Published private(set) var metadataState: LoadState<IssueCreationMetadata> = .idle
     @Published private(set) var saveState: SaveState = .idle
     @Published private(set) var validationMessage: String?
+
+    /// AI 下書き支援セッション（短い記述 → 件名・説明文の生成）。
+    let draftAssistSession: IssueDraftAssistSession
 
     var onCreated: ((Issue) -> Void)?
 
     init(
         project: Project,
         context: RedmineServerContext,
-        service: RedmineService
+        service: RedmineService,
+        aiService: AIService = DisabledAIService()
     ) {
         self.project = project
         self.context = context
         self.service = service
+        self.aiService = aiService
         self.draft = IssueDraft(projectIdentifier: project.identifier)
+        self.draftAssistSession = IssueDraftAssistSession(service: aiService)
+
+        configureDraftAssistSession()
     }
 
     var contentFormat: ContentFormat { context.contentFormat }
@@ -37,6 +50,39 @@ final class IssueComposerViewModel: ObservableObject {
             || draft.trackerId != baselineTrackerId
             || draft.priorityId != baselinePriorityId
             || expandedEditorHasUnappliedChanges
+            || aiDraftHasPendingChanges
+            || aiProposalHasPendingChanges
+    }
+
+    /// 説明文欄向けの AI 提案セッション（校正/文体調整/言い換え）を組み立てる。
+    ///
+    /// 適用時は説明文 draft を置換し、未確定フラグをコンポーザの破棄確認へ集約する。
+    func makeDescriptionProposalSession(action: ProposalAction) -> AIProposalSession {
+        let session = AIProposalSession(
+            originalText: draft.description,
+            action: action,
+            service: aiService
+        )
+        session.onApply = { [weak self] text in
+            self?.draft.description = text
+        }
+        session.onPendingChanged = { [weak self] pending in
+            self?.aiProposalHasPendingChanges = pending
+        }
+        return session
+    }
+
+    /// 下書き支援セッションの適用/未確定フラグをコンポーザへ橋渡しする。
+    private func configureDraftAssistSession() {
+        draftAssistSession.onApply = { [weak self] proposal in
+            guard let self else { return }
+            // 適用後も件名・説明文欄はユーザーが編集可能なまま（要件 7.3）。
+            self.draft.subject = proposal.subject
+            self.draft.description = proposal.description
+        }
+        draftAssistSession.onPendingChanged = { [weak self] pending in
+            self?.aiDraftHasPendingChanges = pending
+        }
     }
 
     var metadata: IssueCreationMetadata? {
