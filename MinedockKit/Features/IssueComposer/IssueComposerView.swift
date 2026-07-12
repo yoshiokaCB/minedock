@@ -17,11 +17,18 @@ struct IssueComposerView: View {
                     .font(DesignTokens.Typography.body)
                     .disabled(viewModel.saveState.isSaving)
 
-                EditorPreviewContainer(text: viewModel.draft.description, format: viewModel.contentFormat, minHeight: 140) {
+                EditorPreviewContainer(
+                    text: $viewModel.draft.description,
+                    format: viewModel.contentFormat,
+                    minHeight: 140,
+                    expandDisabled: viewModel.saveState.isSaving,
+                    onExpandedDirtyChanged: { viewModel.expandedEditorHasUnappliedChanges = $0 }
+                ) {
                     TextEditor(text: $viewModel.draft.description)
                         .frame(minHeight: 140)
                         .editorFieldStyle()
                         .disabled(viewModel.saveState.isSaving)
+                        .accessibilityIdentifier("composerDescriptionField")
                 }
             }
 

@@ -5,7 +5,13 @@ struct CommentComposeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
-            EditorPreviewContainer(text: session.draft, format: session.contentFormat, minHeight: 96) {
+            EditorPreviewContainer(
+                text: $session.draft,
+                format: session.contentFormat,
+                minHeight: 96,
+                expandDisabled: session.saveState.isSaving,
+                onExpandedDirtyChanged: { session.expandedEditorHasUnappliedChanges = $0 }
+            ) {
                 TextEditor(text: $session.draft)
                     .frame(minHeight: 96)
                     .editorFieldStyle()

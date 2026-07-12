@@ -12,6 +12,7 @@ final class CommentEditSession: ObservableObject {
     private var initialNotes: String
 
     @Published var draft: String
+    @Published var expandedEditorHasUnappliedChanges: Bool = false
     @Published private(set) var saveState: SaveState = .idle
     @Published private(set) var conflictPrompt: ConflictPrompt?
     @Published private(set) var validationMessage: String?
@@ -36,7 +37,7 @@ final class CommentEditSession: ObservableObject {
     var contentFormat: ContentFormat { context.contentFormat }
 
     var hasUnsavedChanges: Bool {
-        draft != initialNotes
+        draft != initialNotes || expandedEditorHasUnappliedChanges
     }
 
     func save() async {

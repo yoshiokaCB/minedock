@@ -17,6 +17,34 @@ final class IssueComposerViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.contentFormat, context.contentFormat)
     }
 
+    func testExpandedEditorUnappliedChangesAffectUnsavedChanges() {
+        let viewModel = IssueComposerViewModel(
+            project: project,
+            context: context,
+            service: StubIssueComposerRedmineService()
+        )
+
+        XCTAssertFalse(viewModel.hasUnsavedChanges)
+
+        viewModel.expandedEditorHasUnappliedChanges = true
+
+        XCTAssertTrue(viewModel.hasUnsavedChanges)
+
+        viewModel.expandedEditorHasUnappliedChanges = false
+
+        XCTAssertFalse(viewModel.hasUnsavedChanges)
+
+        viewModel.expandedEditorHasUnappliedChanges = true
+        viewModel.draft.description = "Committed description"
+        viewModel.expandedEditorHasUnappliedChanges = false
+
+        XCTAssertTrue(viewModel.hasUnsavedChanges)
+
+        viewModel.draft.description = ""
+
+        XCTAssertFalse(viewModel.hasUnsavedChanges)
+    }
+
     func testLoadMetadataSelectsFirstTrackerAndDefaultPriority() async {
         let metadata = IssueCreationMetadata(
             trackers: [

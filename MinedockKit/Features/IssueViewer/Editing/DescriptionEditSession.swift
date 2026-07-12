@@ -10,6 +10,7 @@ final class DescriptionEditSession: ObservableObject {
     private var initialDescription: String
 
     @Published var draft: String
+    @Published var expandedEditorHasUnappliedChanges: Bool = false
     @Published private(set) var saveState: SaveState = .idle
     @Published private(set) var conflictPrompt: ConflictPrompt?
 
@@ -31,7 +32,7 @@ final class DescriptionEditSession: ObservableObject {
     var contentFormat: ContentFormat { context.contentFormat }
 
     var hasUnsavedChanges: Bool {
-        draft != initialDescription
+        draft != initialDescription || expandedEditorHasUnappliedChanges
     }
 
     func save() async {

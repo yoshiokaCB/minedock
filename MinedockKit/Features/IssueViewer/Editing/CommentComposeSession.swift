@@ -8,6 +8,7 @@ final class CommentComposeSession: ObservableObject {
     private let issueId: Int
 
     @Published var draft: String = ""
+    @Published var expandedEditorHasUnappliedChanges: Bool = false
     @Published private(set) var saveState: SaveState = .idle
     @Published private(set) var validationMessage: String?
 
@@ -27,6 +28,7 @@ final class CommentComposeSession: ObservableObject {
 
     var hasUnsavedChanges: Bool {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || expandedEditorHasUnappliedChanges
     }
 
     func submit() async {
