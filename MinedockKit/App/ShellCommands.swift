@@ -8,6 +8,7 @@ import SwiftUI
 public struct ShellCommands: Commands {
     @FocusedValue(\.appCoordinator) private var coordinator
     @FocusedValue(\.editorPreviewToggle) private var editorPreviewToggle
+    @FocusedValue(\.editorExpand) private var editorExpand
 
     public init() {}
 
@@ -42,6 +43,12 @@ public struct ShellCommands: Commands {
             }
             .keyboardShortcut("p", modifiers: [.command, .shift])
             .disabled(editorPreviewToggle == nil)
+
+            Button("拡大して編集") {
+                editorExpand?.expand()
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+            .disabled(editorExpand == nil)
         }
     }
 }

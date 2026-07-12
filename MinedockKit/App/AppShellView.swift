@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// 中央ペインのフォーカス対象（キーボードショートカット用）。
@@ -15,6 +16,7 @@ struct AppShellView: View {
     @ObservedObject var coordinator: AppCoordinator
     @Environment(\.colorScheme) private var colorScheme
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var pendingDiscardSheetAlertID: UUID?
     @FocusState private var focusedPane: ShellPane?
 
     var body: some View {
@@ -26,7 +28,7 @@ struct AppShellView: View {
         }
         .frame(minWidth: 800, minHeight: 500)
         .accessibilityIdentifier("AppShell")
-        .focusedValue(\.appCoordinator, coordinator)
+        .focusedSceneValue(\.appCoordinator, coordinator)
         .onAppear { coordinator.applyTheme(AppTheme(colorScheme)) }
         .onChange(of: colorScheme) { newValue in
             // テーマ追従: 開いている全タブ/ページを同一トリガで再描画する（要件 5.3）。
@@ -37,6 +39,9 @@ struct AppShellView: View {
             guard let requested else { return }
             focusedPane = requested
             coordinator.requestedFocus = nil
+        }
+        .onChange(of: coordinator.pendingDiscard?.id) { _ in
+            presentPendingDiscardSheetAlertIfNeeded()
         }
         .sheet(isPresented: composerPresentedBinding) {
             if let composer = coordinator.composer {
@@ -147,13 +152,56 @@ struct AppShellView: View {
 
     private var pendingDiscardPresentedBinding: Binding<Bool> {
         Binding(
-            get: { coordinator.pendingDiscard != nil },
+            get: {
+                coordinator.pendingDiscard != nil
+                    && pendingDiscardSheetAlertID == nil
+                    && Self.currentKeySheetWindow() == nil
+            },
             set: { isPresented in
                 if !isPresented {
                     coordinator.cancelPendingDiscard()
                 }
             }
         )
+    }
+
+    private func presentPendingDiscardSheetAlertIfNeeded() {
+        guard let pending = coordinator.pendingDiscard else {
+            pendingDiscardSheetAlertID = nil
+            return
+        }
+        guard pendingDiscardSheetAlertID != pending.id else { return }
+        guard let sheetWindow = Self.currentKeySheetWindow() else { return }
+
+        pendingDiscardSheetAlertID = pending.id
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = pending.message
+        alert.addButton(withTitle: "破棄")
+        alert.addButton(withTitle: "キャンセル")
+        alert.buttons.first?.hasDestructiveAction = true
+        alert.buttons.first?.keyEquivalent = "\r"
+        alert.buttons.dropFirst().first?.keyEquivalent = "\u{1b}"
+
+        alert.beginSheetModal(for: sheetWindow) { response in
+            guard coordinator.pendingDiscard?.id == pending.id else {
+                pendingDiscardSheetAlertID = nil
+                return
+            }
+
+            if response == .alertFirstButtonReturn {
+                coordinator.confirmPendingDiscard()
+            } else {
+                coordinator.cancelPendingDiscard()
+            }
+            pendingDiscardSheetAlertID = nil
+        }
+    }
+
+    private static func currentKeySheetWindow() -> NSWindow? {
+        guard let keyWindow = NSApp.keyWindow, keyWindow.isSheet else { return nil }
+        return keyWindow
     }
 }
 

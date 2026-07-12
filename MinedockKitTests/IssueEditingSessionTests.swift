@@ -54,6 +54,92 @@ final class IssueEditingSessionTests: XCTestCase {
         XCTAssertEqual(session.contentFormat, context.contentFormat)
     }
 
+    func testDescriptionEditSessionExpandedEditorUnappliedChangesAffectUnsavedChanges() {
+        let session = DescriptionEditSession(
+            issue: issue(description: "Body"),
+            context: context,
+            service: StubIssueRedmineService()
+        )
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+
+        session.expandedEditorHasUnappliedChanges = true
+
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        session.expandedEditorHasUnappliedChanges = false
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+
+        session.expandedEditorHasUnappliedChanges = true
+        session.draft = "Committed body"
+        session.expandedEditorHasUnappliedChanges = false
+
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        session.draft = "Body"
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+    }
+
+    func testCommentComposeSessionExpandedEditorUnappliedChangesAffectUnsavedChanges() {
+        let session = CommentComposeSession(
+            issueId: 1,
+            context: context,
+            service: StubIssueRedmineService()
+        )
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+
+        session.expandedEditorHasUnappliedChanges = true
+
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        session.expandedEditorHasUnappliedChanges = false
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+
+        session.expandedEditorHasUnappliedChanges = true
+        session.draft = "Committed note"
+        session.expandedEditorHasUnappliedChanges = false
+
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        session.draft = ""
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+    }
+
+    func testCommentEditSessionExpandedEditorUnappliedChangesAffectUnsavedChanges() {
+        let journal = Journal(id: 10, author: nil, notes: "Old", createdOn: nil)
+        let session = CommentEditSession(
+            issueId: 1,
+            journal: journal,
+            context: context,
+            service: StubIssueRedmineService()
+        )
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+
+        session.expandedEditorHasUnappliedChanges = true
+
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        session.expandedEditorHasUnappliedChanges = false
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+
+        session.expandedEditorHasUnappliedChanges = true
+        session.draft = "Committed note"
+        session.expandedEditorHasUnappliedChanges = false
+
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        session.draft = "Old"
+
+        XCTAssertFalse(session.hasUnsavedChanges)
+    }
+
     func testDescriptionSaveChecksConflictThenSaves() async {
         let timestamp = Date(timeIntervalSince1970: 100)
         let original = issue(updatedOn: timestamp)

@@ -66,6 +66,89 @@ final class AppCoordinatorTests: XCTestCase {
         )
     }
 
+    private func makeCoordinatorWithActiveAndTargetServers(
+        redmineService: RedmineService
+    ) async -> (coordinator: AppCoordinator, activeServer: RedmineServer, targetServer: RedmineServer) {
+        let store = InMemoryServerStore()
+        let keychain = InMemoryKeychainService()
+        let activeServer = RedmineServer(
+            name: "Main",
+            baseURL: URL(string: "https://redmine.example.com")!,
+            contentFormat: .markdown
+        )
+        let targetServer = RedmineServer(
+            name: "Next",
+            baseURL: URL(string: "https://next.example.com")!,
+            contentFormat: .markdown
+        )
+        try? store.upsert(activeServer)
+        try? store.upsert(targetServer)
+        try? keychain.storeAPIKey("secret", for: activeServer.id)
+        try? keychain.storeAPIKey("next-secret", for: targetServer.id)
+
+        let coordinator = makeCoordinator(
+            redmineService: redmineService,
+            serverStore: store,
+            keychainService: keychain
+        )
+        await coordinator.selectServer(activeServer.id)
+        return (coordinator, activeServer, targetServer)
+    }
+
+    private func makeCoordinatorWithExpandedEditorOnlyDirtyDescriptionSession(
+        issueId: Int = 7
+    ) async throws -> AppCoordinator {
+        let service = StubAppRedmineService()
+        let coordinator = makeCoordinator(redmineService: service)
+        _ = try await prepareExpandedEditorOnlyDirtyDescriptionSession(
+            in: coordinator,
+            service: service,
+            issueId: issueId
+        )
+        return coordinator
+    }
+
+    @discardableResult
+    private func prepareExpandedEditorOnlyDirtyDescriptionSession(
+        in coordinator: AppCoordinator,
+        service: StubAppRedmineService,
+        issueId: Int = 7,
+        description: String = "Body"
+    ) async throws -> IssueTab {
+        let issue = Issue(
+            id: issueId,
+            subject: "Sheet Dirty",
+            description: description,
+            journals: []
+        )
+        service.issueDetailResults[issueId] = .success(issue)
+        let context = coordinator.serverViewModel.activeContext ?? makeContext(format: .markdown)
+        coordinator.activate(context: context)
+
+        await coordinator.issueViewModel.openIssue(issueId)
+        coordinator.issueViewModel.beginDescriptionEdit(tabId: issueId)
+
+        let tab = try XCTUnwrap(coordinator.issueViewModel.activeTab)
+        let session = try XCTUnwrap(tab.descriptionEdit)
+
+        // draft 差分が無い状態では未保存扱いにならないことを前提にする。
+        XCTAssertEqual(session.draft, description)
+        XCTAssertFalse(session.hasUnsavedChanges)
+        XCTAssertFalse(tab.hasUnsavedChanges)
+        XCTAssertFalse(coordinator.hasAnyUnsavedChanges)
+
+        session.expandedEditorHasUnappliedChanges = true
+
+        // シート未反映フラグのみが未保存判定に伝播することを前提にする。
+        XCTAssertEqual(session.draft, description)
+        XCTAssertTrue(session.hasUnsavedChanges)
+        XCTAssertTrue(tab.hasUnsavedChanges)
+        XCTAssertTrue(coordinator.hasAnyUnsavedChanges)
+        XCTAssertNil(coordinator.pendingDiscard)
+
+        return tab
+    }
+
     // MARK: - 構築
 
     func test_init_buildsFeatureViewModels() {
@@ -280,6 +363,67 @@ final class AppCoordinatorTests: XCTestCase {
             [created]
         )
         XCTAssertEqual(service.loadIssuesArguments.map { $0.filter.projectId }, [project.id])
+    }
+
+    // MARK: - 5.1 破棄確認ゲート
+
+    /// シート未反映フラグのみが真のタブを閉じると破棄確認が出ること。
+    func test_requestCloseTab_promptsDiscardWhenOnlyExpandedEditorHasUnappliedChanges() async throws {
+        let coordinator = try await makeCoordinatorWithExpandedEditorOnlyDirtyDescriptionSession()
+        let tab = try XCTUnwrap(coordinator.issueViewModel.activeTab)
+        let session = try XCTUnwrap(tab.descriptionEdit)
+        XCTAssertEqual(session.draft, "Body")
+        XCTAssertTrue(session.expandedEditorHasUnappliedChanges)
+
+        coordinator.requestCloseTab(tab.id)
+
+        XCTAssertEqual(
+            coordinator.pendingDiscard?.message,
+            "このタブには未保存の編集内容があります。破棄して閉じますか？"
+        )
+        XCTAssertEqual(coordinator.issueViewModel.openTabs.map(\.id), [tab.id])
+    }
+
+    /// シート未反映フラグのみが真の状態でサーバーを切り替えると破棄確認が出ること。
+    func test_selectServer_promptsDiscardWhenOnlyExpandedEditorHasUnappliedChanges() async throws {
+        let service = StubAppRedmineService()
+        let setup = await makeCoordinatorWithActiveAndTargetServers(redmineService: service)
+        let tab = try await prepareExpandedEditorOnlyDirtyDescriptionSession(
+            in: setup.coordinator,
+            service: service
+        )
+        let session = try XCTUnwrap(tab.descriptionEdit)
+        XCTAssertEqual(session.draft, "Body")
+        XCTAssertTrue(session.expandedEditorHasUnappliedChanges)
+
+        await setup.coordinator.selectServer(setup.targetServer.id)
+
+        XCTAssertEqual(
+            setup.coordinator.pendingDiscard?.message,
+            "未保存の編集内容があります。破棄してサーバーを切り替えますか？"
+        )
+        XCTAssertEqual(setup.coordinator.serverViewModel.activeContext?.serverId, setup.activeServer.id)
+    }
+
+    /// シート未反映フラグのみが真の状態で終了判定すると破棄確認が出ること。
+    func test_requestApplicationTerminationConfirmation_promptsDiscardWhenOnlyExpandedEditorHasUnappliedChanges() async throws {
+        let coordinator = try await makeCoordinatorWithExpandedEditorOnlyDirtyDescriptionSession()
+        let tab = try XCTUnwrap(coordinator.issueViewModel.activeTab)
+        let session = try XCTUnwrap(tab.descriptionEdit)
+        XCTAssertEqual(session.draft, "Body")
+        XCTAssertTrue(session.expandedEditorHasUnappliedChanges)
+        var didConfirm = false
+
+        let canTerminate = coordinator.requestApplicationTerminationConfirmation {
+            didConfirm = true
+        }
+
+        XCTAssertFalse(canTerminate)
+        XCTAssertEqual(
+            coordinator.pendingDiscard?.message,
+            "未保存の編集内容があります。破棄してアプリを終了しますか？"
+        )
+        XCTAssertFalse(didConfirm)
     }
 
     // MARK: - 5.4 ショートカットアクション

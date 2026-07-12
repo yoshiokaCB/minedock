@@ -11,6 +11,7 @@ final class IssueComposerViewModel: ObservableObject {
     private var baselinePriorityId: Int?
 
     @Published var draft: IssueDraft
+    @Published var expandedEditorHasUnappliedChanges: Bool = false
     @Published private(set) var metadataState: LoadState<IssueCreationMetadata> = .idle
     @Published private(set) var saveState: SaveState = .idle
     @Published private(set) var validationMessage: String?
@@ -35,6 +36,7 @@ final class IssueComposerViewModel: ObservableObject {
             || !draft.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || draft.trackerId != baselineTrackerId
             || draft.priorityId != baselinePriorityId
+            || expandedEditorHasUnappliedChanges
     }
 
     var metadata: IssueCreationMetadata? {
