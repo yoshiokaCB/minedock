@@ -34,6 +34,8 @@ final class AppCoordinator: ObservableObject {
     /// ローカルファイルブラウズ（左ペインのローカルタブ）。
     let localFileService: LocalFileService
     private let redmineService: RedmineService
+    private let aiService: AIService
+    private let issueViewHistory: IssueViewHistoryStore
 
     /// 現在アプリ全体へ適用中のテーマ。
     @Published private(set) var theme: AppTheme
@@ -54,11 +56,15 @@ final class AppCoordinator: ObservableObject {
         cacheStore: CacheStore,
         contentRenderer: ContentRenderer,
         localFileService: LocalFileService,
+        aiService: AIService = DisabledAIService(),
+        issueViewHistory: IssueViewHistoryStore = InMemoryIssueViewHistoryStore(),
         theme: AppTheme = .light
     ) {
         self.theme = theme
         self.localFileService = localFileService
         self.redmineService = redmineService
+        self.aiService = aiService
+        self.issueViewHistory = issueViewHistory
 
         self.serverViewModel = ServerViewModel(
             redmineService: redmineService,
@@ -71,6 +77,8 @@ final class AppCoordinator: ObservableObject {
         self.issueViewModel = IssueViewModel(
             redmineService: redmineService,
             contentRenderer: contentRenderer,
+            aiService: aiService,
+            issueViewHistory: issueViewHistory,
             theme: theme
         )
         self.wikiViewModel = WikiViewModel(
@@ -100,6 +108,7 @@ final class AppCoordinator: ObservableObject {
             serverStore = (try? FileServerStore()) ?? InMemoryServerStore()
             keychainService = SystemKeychainService()
         }
+        let aiEnvironment = AIEnvironment.shared
 
         return AppCoordinator(
             redmineService: redmineService,
@@ -107,7 +116,9 @@ final class AppCoordinator: ObservableObject {
             serverStore: serverStore,
             cacheStore: cacheStore,
             contentRenderer: CompositeContentRenderer(),
-            localFileService: DefaultLocalFileService()
+            localFileService: DefaultLocalFileService(),
+            aiService: aiEnvironment.service,
+            issueViewHistory: aiEnvironment.issueViewHistory
         )
     }
 

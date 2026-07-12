@@ -11,10 +11,20 @@ final class IssueViewModelTests: XCTestCase {
     private func makeViewModel(
         service: StubIssueRedmineService = StubIssueRedmineService(),
         renderer: RecordingContentRenderer = RecordingContentRenderer(),
+        aiService: AIService = SessionAIServiceMock(),
+        issueViewHistory: IssueViewHistoryStore = InMemoryIssueViewHistoryStore(),
         theme: AppTheme = .light,
-        context: RedmineServerContext = .stub()
+        context: RedmineServerContext = .stub(),
+        now: @escaping () -> Date = Date.init
     ) -> IssueViewModel {
-        let vm = IssueViewModel(redmineService: service, contentRenderer: renderer, theme: theme)
+        let vm = IssueViewModel(
+            redmineService: service,
+            contentRenderer: renderer,
+            aiService: aiService,
+            issueViewHistory: issueViewHistory,
+            theme: theme,
+            now: now
+        )
         vm.activate(context: context)
         return vm
     }
@@ -63,6 +73,66 @@ final class IssueViewModelTests: XCTestCase {
         XCTAssertTrue(renderer.calls.allSatisfy { $0.format == .markdown && $0.theme == .dark })
         XCTAssertNotNil(tab?.renderedDescription)
         XCTAssertEqual(tab?.renderedComments.count, 2)
+    }
+
+    func testOpenIssueStashesPreviousViewedAtBeforeRecordingNewView() async throws {
+        let serverId = ServerID()
+        let context = RedmineServerContext.stub(serverId: serverId)
+        let previousViewedAt = Date(timeIntervalSince1970: 100)
+        let recordedViewedAt = Date(timeIntervalSince1970: 200)
+        let history = InMemoryIssueViewHistoryStore()
+        history.markViewed(serverId: serverId, issueId: 42, at: previousViewedAt)
+        let service = StubIssueRedmineService()
+        service.issueDetailResults[42] = .success(issue(42))
+        let vm = makeViewModel(
+            service: service,
+            issueViewHistory: history,
+            context: context,
+            now: { recordedViewedAt }
+        )
+
+        await vm.openIssue(42)
+
+        let tab = try XCTUnwrap(vm.activeTab)
+        XCTAssertEqual(tab.previousViewedAt, previousViewedAt)
+        XCTAssertEqual(
+            tab.summarySession?.selectedRange,
+            .sinceLastViewed(previousViewedAt)
+        )
+        XCTAssertEqual(
+            history.lastViewedAt(serverId: serverId, issueId: 42),
+            recordedViewedAt
+        )
+    }
+
+    func testRetryUsesFirstRecordedViewTimeAsNextPreviousViewedAt() async throws {
+        let serverId = ServerID()
+        let context = RedmineServerContext.stub(serverId: serverId)
+        let firstViewedAt = Date(timeIntervalSince1970: 300)
+        let secondViewedAt = Date(timeIntervalSince1970: 400)
+        var nowValues = [firstViewedAt, secondViewedAt]
+        let history = InMemoryIssueViewHistoryStore()
+        let service = StubIssueRedmineService()
+        service.issueDetailResults[42] = .success(issue(42))
+        let vm = makeViewModel(
+            service: service,
+            issueViewHistory: history,
+            context: context,
+            now: { nowValues.removeFirst() }
+        )
+
+        await vm.openIssue(42)
+        let tab = try XCTUnwrap(vm.activeTab)
+        XCTAssertNil(tab.previousViewedAt)
+        XCTAssertEqual(tab.summarySession?.selectedRange, .sinceLastViewed(nil))
+        XCTAssertEqual(history.lastViewedAt(serverId: serverId, issueId: 42), firstViewedAt)
+
+        await vm.retry(tabId: 42)
+
+        XCTAssertEqual(tab.previousViewedAt, firstViewedAt)
+        XCTAssertEqual(tab.summarySession?.selectedRange, .sinceLastViewed(firstViewedAt))
+        XCTAssertEqual(history.lastViewedAt(serverId: serverId, issueId: 42), secondViewedAt)
+        XCTAssertEqual(service.loadIssueDetailIds, [42, 42])
     }
 
     func testOpenIssueUsesServerContentFormatTextile() async {

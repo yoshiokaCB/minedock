@@ -30,6 +30,10 @@ final class IssueTab: Identifiable, ObservableObject {
     @Published fileprivate(set) var commentCompose: CommentComposeSession?
     /// コメント編集セッション（同時 1 件のみ保持）。
     @Published fileprivate(set) var commentEdit: CommentEditSession?
+    /// 今回の詳細取得直前に記録されていた閲覧時点（差分要約の既定起点）。
+    @Published fileprivate(set) var previousViewedAt: Date?
+    /// チケット要約・差分要約の実行状態。
+    @Published fileprivate(set) var summarySession: IssueSummarySession?
 
     init(id: Int) {
         self.id = id
@@ -71,23 +75,32 @@ final class IssueViewModel: ObservableObject {
 
     private let redmineService: RedmineService
     private let contentRenderer: ContentRenderer
+    private let aiService: AIService
+    private let issueViewHistory: IssueViewHistoryStore
     private var context: RedmineServerContext?
     /// 本文描画に用いる現在テーマ（変更時は再描画）。
     private var theme: AppTheme
     private let pageLimit: Int
+    private let now: () -> Date
 
     init(
         redmineService: RedmineService,
         contentRenderer: ContentRenderer,
+        aiService: AIService = DisabledAIService(),
+        issueViewHistory: IssueViewHistoryStore = InMemoryIssueViewHistoryStore(),
         theme: AppTheme = .light,
         filter: IssueFilter = IssueFilter(),
-        pageLimit: Int = PageRequest.defaultLimit
+        pageLimit: Int = PageRequest.defaultLimit,
+        now: @escaping () -> Date = Date.init
     ) {
         self.redmineService = redmineService
         self.contentRenderer = contentRenderer
+        self.aiService = aiService
+        self.issueViewHistory = issueViewHistory
         self.theme = theme
         self.filter = filter
         self.pageLimit = pageLimit
+        self.now = now
     }
 
     // MARK: - アクティブ化
@@ -156,7 +169,9 @@ final class IssueViewModel: ObservableObject {
         let result = await redmineService.loadIssueDetail(context, id: tab.id)
         switch result {
         case .success(let issue):
+            recordViewHistory(for: tab, serverId: context.serverId)
             configureCommentComposeIfNeeded(for: issue, in: tab)
+            configureSummarySession(for: issue, in: tab)
             renderBodies(of: issue, into: tab)
             tab.detailState = .loaded(issue)
         case .failure(let error):
@@ -164,6 +179,20 @@ final class IssueViewModel: ObservableObject {
             tab.renderedComments = []
             tab.detailState = .error(error)
         }
+    }
+
+    private func recordViewHistory(for tab: IssueTab, serverId: ServerID) {
+        let previousViewedAt = issueViewHistory.lastViewedAt(serverId: serverId, issueId: tab.id)
+        tab.previousViewedAt = previousViewedAt
+        issueViewHistory.markViewed(serverId: serverId, issueId: tab.id, at: now())
+    }
+
+    private func configureSummarySession(for issue: Issue, in tab: IssueTab) {
+        tab.summarySession = IssueSummarySession(
+            issue: issue,
+            previousViewedAt: tab.previousViewedAt,
+            service: aiService
+        )
     }
 
     /// 説明本文とコメントを `ContentRenderer` でレンダリングしてタブへ格納する。
@@ -325,4 +354,17 @@ final class IssueViewModel: ObservableObject {
             )
         }
     }
+}
+
+/// AI 統合前の既存単体テストや直接生成経路で使う無効サービス。
+actor DisabledAIService: AIService {
+    func stream(_ task: AITask) async -> Result<AITextStream, AIError> {
+        .failure(.disabled)
+    }
+
+    func verifyConnection(_ connection: BedrockConnection) async -> Result<Void, AIError> {
+        .failure(.disabled)
+    }
+
+    func cancelAll() async {}
 }
