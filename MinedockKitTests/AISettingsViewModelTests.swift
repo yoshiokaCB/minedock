@@ -104,6 +104,49 @@ final class AISettingsViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.feedbackSeverity, .error)
     }
 
+    func testVerifyConnectionFallsBackToStoredCredentialWhenFormEmpty() async throws {
+        let service = ViewModelAIService(verifyResult: .success(()))
+        let dependencies = makeViewModel(
+            configuration: Self.configuration(consented: true),
+            credential: Self.credential,
+            service: service
+        )
+        let viewModel = dependencies.viewModel
+        // saveCredential 後と同じ状態: 入力欄は空・hasCredential は true。
+        XCTAssertTrue(viewModel.hasCredential)
+        XCTAssertTrue(viewModel.accessKeyIdInput.isEmpty)
+        XCTAssertTrue(viewModel.secretAccessKeyInput.isEmpty)
+
+        await viewModel.verifyConnection()
+
+        XCTAssertEqual(viewModel.verifyState, .succeeded("疎通確認に成功しました。"))
+        let connections = await service.verifiedConnections
+        let connection = try XCTUnwrap(connections.first)
+        XCTAssertEqual(connection.credential, Self.credential)
+        XCTAssertEqual(connection.modelId, "anthropic.claude-3-5-sonnet-20240620-v1:0")
+        XCTAssertEqual(connection.region, "ap-northeast-1")
+    }
+
+    func testVerifyConnectionPrefersFormInputOverStoredCredential() async throws {
+        let service = ViewModelAIService(verifyResult: .success(()))
+        let dependencies = makeViewModel(
+            configuration: Self.configuration(consented: true),
+            credential: Self.credential,
+            service: service
+        )
+        let viewModel = dependencies.viewModel
+        viewModel.accessKeyIdInput = "AKIANEWFORM"
+        viewModel.secretAccessKeyInput = "new-form-secret"
+
+        await viewModel.verifyConnection()
+
+        let connections = await service.verifiedConnections
+        let connection = try XCTUnwrap(connections.first)
+        XCTAssertEqual(connection.credential.accessKeyId, "AKIANEWFORM")
+        XCTAssertEqual(connection.credential.secretAccessKey, "new-form-secret")
+        XCTAssertNil(connection.credential.sessionToken)
+    }
+
     func testDeleteCredentialTurnsOffEnabledAI() throws {
         let dependencies = makeViewModel(
             configuration: Self.configuration(isEnabled: true, consented: true),

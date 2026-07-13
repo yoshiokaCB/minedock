@@ -200,15 +200,18 @@ final class AISettingsViewModel: ObservableObject {
         }
     }
 
-    /// 保存前のフォーム入力値だけから BedrockConnection を作り、疎通確認する。
+    /// 疎通確認する。フォームに入力中の値があればそれを検証し（保存前のテスト）、
+    /// アクセスキー ID・シークレットが両方空で保存済み認証情報がある場合は
+    /// 保存済み値へフォールバックする（保存済み設定の再検証・キーローテーション後の確認）。
     func verifyConnection() async {
         verifyState = .verifying
+
+        guard let credential = resolveVerificationCredential() else {
+            return
+        }
+
         let connection = BedrockConnection(
-            credential: BedrockCredential(
-                accessKeyId: trimmed(accessKeyIdInput),
-                secretAccessKey: trimmed(secretAccessKeyInput),
-                sessionToken: optionalTrimmed(sessionTokenInput)
-            ),
+            credential: credential,
             region: trimmed(regionInput),
             modelId: trimmed(modelIdInput)
         )
@@ -224,6 +227,44 @@ final class AISettingsViewModel: ObservableObject {
             verifyState = .failed(message)
             setFeedback(message, severity: .error)
         }
+    }
+
+    /// 疎通確認に使う認証情報を決める。解決できない場合は失敗状態を設定して nil を返す。
+    /// - フォームに入力がある（どちらか一方でも）: 入力値をそのまま使う（従来動作）
+    /// - 両方空 かつ 保存済みあり: Keychain の保存済み認証情報へフォールバック
+    /// - 両方空 かつ 保存済みなし: 空の認証情報を渡し、サービス側の .notConfigured 判定に委ねる（従来動作）
+    private func resolveVerificationCredential() -> BedrockCredential? {
+        let accessKeyId = trimmed(accessKeyIdInput)
+        let secretAccessKey = trimmed(secretAccessKeyInput)
+
+        guard accessKeyId.isEmpty, secretAccessKey.isEmpty, hasCredential else {
+            return BedrockCredential(
+                accessKeyId: accessKeyId,
+                secretAccessKey: secretAccessKey,
+                sessionToken: optionalTrimmed(sessionTokenInput)
+            )
+        }
+
+        switch settingsController.storedCredential() {
+        case .success(let stored?):
+            return stored
+        case .success(nil):
+            // hasCredential と保存実体が食い違った場合は未設定として案内する。
+            failVerification(with: AIErrorText.message(for: .notConfigured))
+            return nil
+        case .failure(.persistence(let message)):
+            failVerification(with: "認証情報の読み出しに失敗しました: \(message)")
+            return nil
+        case .failure:
+            failVerification(with: AIErrorText.message(for: .notConfigured))
+            return nil
+        }
+    }
+
+    private func failVerification(with reason: String) {
+        let message = "疎通確認に失敗しました。\(reason)"
+        verifyState = .failed(message)
+        setFeedback(message, severity: .error)
     }
 
     private func apply(configuration: AIConfiguration) {

@@ -113,6 +113,16 @@ final class AISettingsController: ObservableObject {
         return saveAndPublish(updated)
     }
 
+    /// 保存済み認証情報の読み出し。疎通確認がフォーム未入力時に
+    /// 保存済み値へフォールバックするための経路で、UI へ再表示してはならない。
+    func storedCredential() -> Result<BedrockCredential?, AISettingsError> {
+        do {
+            return .success(try credentialStore.credential())
+        } catch {
+            return .failure(.persistence(Self.persistenceMessage(error)))
+        }
+    }
+
     private func enableWithExistingConsent() -> Result<Void, AISettingsError> {
         switch refreshCredentialState() {
         case .success(true):

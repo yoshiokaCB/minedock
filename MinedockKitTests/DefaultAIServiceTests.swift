@@ -64,6 +64,29 @@ final class DefaultAIServiceTests: XCTestCase {
         await assertCancelled(secondCollector)
     }
 
+    func testVerifyConnectionGuardsEmptyFieldsWithoutCallingClient() async {
+        let client = CountingBedrockStreamingClient(behavior: .chunks([]))
+        let service = DefaultAIService(
+            configurationStore: InMemoryAIConfigurationStore(configuration: Self.enabledConfiguration()),
+            credentialStore: InMemoryAICredentialStore(credential: Self.credential),
+            client: client
+        )
+        let emptyConnection = BedrockConnection(
+            credential: BedrockCredential(accessKeyId: "", secretAccessKey: "", sessionToken: nil),
+            region: "ap-northeast-1",
+            modelId: "anthropic.claude-3-5-sonnet-20240620-v1:0"
+        )
+
+        let result = await service.verifyConnection(emptyConnection)
+
+        let verifyCallCount = await client.verifyCallCount
+        XCTAssertEqual(verifyCallCount, 0)
+        guard case .failure(let error) = result else {
+            return XCTFail("Expected notConfigured, got success")
+        }
+        XCTAssertEqual(error, .notConfigured)
+    }
+
     func testStreamTransfersFragmentsFromClient() async throws {
         let client = CountingBedrockStreamingClient(behavior: .chunks(["min", "ed", "ock"]))
         let service = DefaultAIService(
