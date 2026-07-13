@@ -26,7 +26,7 @@
 **Example**: `minedockApp.swift`, `minedock.entitlements`
 
 ### フレームワークルート / 共有コンポーネント
-**Location**: `/MinedockKit/`（`App/`, `Core/` 配下に `Models/` `Common/` `Redmine/` `Security/` `Persistence/` `Rendering/` `DesignSystem/` など）  
+**Location**: `/MinedockKit/`（`App/`, `Core/` 配下に `Models/` `Common/` `Redmine/` `Security/` `Persistence/` `Rendering/` `DesignSystem/` `Editing/` `AI/` など）  
 **Purpose**: 複数機能にまたがる共通ロジック・Service・横断的 UI、アプリ統合（`App/`）。  
 **Example**: `MinedockKit/Core/Redmine/RedmineService.swift`, `MinedockKit/App/AppShellView.swift`
 
@@ -34,6 +34,15 @@
 **Location**: `/MinedockKit/Core/DesignSystem/`  
 **Purpose**: デザイントークン（色・タイポグラフィ・余白・角丸）と共有 UI プリミティブ（チップ・カード・共有スタイル）。機能側の View はここを参照し、スタイル値をハードコードしない。  
 **Example**: `DesignTokens.swift`, `Chips.swift`, `Card.swift`, `SharedStyles.swift`
+
+### 共有エディタ部品
+**Location**: `/MinedockKit/Core/Editing/`  
+**Purpose**: 全編集欄に共通のエディタ UI（編集/プレビュータブコンテナ、拡大エディタシート）。機能側の編集欄はここを再利用し、編集 UX を個別実装しない。  
+**Example**: `EditorPreviewContainer.swift`, `ExpandedEditorSheet.swift`
+
+### AI 基盤
+**Location**: `/MinedockKit/Core/AI/`（基盤）, `/MinedockKit/Features/AIAssist/`・`/MinedockKit/Features/AISettings/`（UI）  
+**Purpose**: AI 入力支援。基盤は UI を持たず、セッション・View は Features 側に置く。アーキテクチャと統合パターンの詳細は `ai-integration.md` を参照。
 
 ### 機能モジュール
 **Location**: `/MinedockKit/Features/<FeatureName>/`  
@@ -71,7 +80,12 @@
 - **保存状態は `SaveState`（`Core/Common`）** で表現する（`idle` / `saving` / `failed`）。読み取りの `LoadState` と混ぜない。
 - **未保存変更の破棄確認は `AppCoordinator` に集約**する。各セッション/VM は `hasUnsavedChanges` を公開し、タブ切替・クローズ等の遷移時に `PendingDiscard` を立てて確認ダイアログを出す。ウィンドウクローズ／アプリ終了は `WindowDiscardGate`（`NSWindowDelegate` を割り込ませる）でゲートする。
 - 破棄確認のような**遷移ゲートは呼び出し側で分岐させず、調停メソッド 1 箇所で判定**する（ゲート漏れ防止）。
+- 拡大エディタシート（`ExpandedEditorSheet`）は**ワーキングコピー方式**: 元の draft を直接編集せず、確定時のみ反映する。シート内の dirty も `hasUnsavedChanges` に集約する。
+
+### AI 支援のパターン（ai-input-assist で確立）
+
+編集セッションと同型の AI セッションパターン（`*Session` + `AIResponsePhase`）、合成ルート `AIEnvironment`、SDK 境界、`Settings` シーンなどの詳細は **`ai-integration.md`** を参照。
 
 ---
 _Document patterns, not file trees. New files following patterns shouldn't require updates_
-_Last updated: 2026-07-08 — DesignSystem ディレクトリ・機能内サブディレクトリ・編集セッション/破棄確認パターンを追記_
+_Last updated: 2026-07-13 — Core/Editing ディレクトリを追記、AI 関連パターンの詳細を `ai-integration.md` へ切り出し（前回: 2026-07-08）_
