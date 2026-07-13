@@ -33,6 +33,10 @@ struct IssueDetailView: View {
 
                 metadataChips(issue)
 
+                if let session = tab.summarySession {
+                    AISummaryPanel(session: session, previousViewedAt: tab.previousViewedAt)
+                }
+
                 descriptionCard
 
                 if !issue.journals.isEmpty {

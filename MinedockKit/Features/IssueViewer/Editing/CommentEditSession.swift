@@ -11,8 +11,13 @@ final class CommentEditSession: ObservableObject {
     private let snapshotUpdatedOn: Date?
     private var initialNotes: String
 
+    /// AI 提案・レビューシートに供給する実行サービス。
+    let aiService: AIService
+
     @Published var draft: String
     @Published var expandedEditorHasUnappliedChanges: Bool = false
+    /// AI 提案が未確定の間 true（既存 expandedEditorHasUnappliedChanges と同型の集約対象）。
+    @Published var aiProposalHasPendingChanges: Bool = false
     @Published private(set) var saveState: SaveState = .idle
     @Published private(set) var conflictPrompt: ConflictPrompt?
     @Published private(set) var validationMessage: String?
@@ -23,10 +28,12 @@ final class CommentEditSession: ObservableObject {
         issueId: Int,
         journal: Journal,
         context: RedmineServerContext,
-        service: RedmineService
+        service: RedmineService,
+        aiService: AIService = DisabledAIService()
     ) {
         self.service = service
         self.context = context
+        self.aiService = aiService
         self.issueId = issueId
         self.journalId = journal.id
         self.snapshotUpdatedOn = journal.updatedOn
@@ -37,7 +44,17 @@ final class CommentEditSession: ObservableObject {
     var contentFormat: ContentFormat { context.contentFormat }
 
     var hasUnsavedChanges: Bool {
-        draft != initialNotes || expandedEditorHasUnappliedChanges
+        draft != initialNotes
+            || expandedEditorHasUnappliedChanges
+            || aiProposalHasPendingChanges
+    }
+
+    /// 現在の下書きを原文に AI 提案セッションを生成し、適用・未確定通知をこのセッションへ橋渡しする。
+    func makeProposalSession(action: ProposalAction) -> AIProposalSession {
+        let proposal = AIProposalSession(originalText: draft, action: action, service: aiService)
+        proposal.onApply = { [weak self] text in self?.draft = text }
+        proposal.onPendingChanged = { [weak self] pending in self?.aiProposalHasPendingChanges = pending }
+        return proposal
     }
 
     func save() async {

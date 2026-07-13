@@ -3,6 +3,8 @@ import SwiftUI
 struct CommentComposeView: View {
     @ObservedObject var session: CommentComposeSession
 
+    @State private var proposalSession: AIProposalSession?
+
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
             EditorPreviewContainer(
@@ -27,6 +29,10 @@ struct CommentComposeView: View {
             }
 
             HStack(spacing: DesignTokens.Spacing.md) {
+                AIAssistControls { action in
+                    proposalSession = session.makeProposalSession(action: action)
+                }
+
                 Spacer()
                 if session.saveState.isSaving {
                     SavingIndicator()
@@ -38,5 +44,6 @@ struct CommentComposeView: View {
                 .disabled(session.saveState.isSaving)
             }
         }
+        .aiProposalSheet($proposalSession)
     }
 }

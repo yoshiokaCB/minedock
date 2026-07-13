@@ -13,5 +13,9 @@ struct MinedockApp: App {
         .commands {
             ShellCommands()
         }
+
+        Settings {
+            AppSettingsView()
+        }
     }
 }

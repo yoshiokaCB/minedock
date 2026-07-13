@@ -19,6 +19,9 @@ packages:
   MarkdownUI:
     url: https://github.com/gonzalezreal/swift-markdown-ui
     from: "2.0.0"
+  aws-sdk-swift:
+    url: https://github.com/awslabs/aws-sdk-swift
+    from: "1.0.0"
 
 targets:
   # 検証可能なロジック層 + SwiftUI View をまとめたフレームワーク。
@@ -30,6 +33,10 @@ targets:
       - path: MinedockKit
     dependencies:
       - package: MarkdownUI
+      - package: aws-sdk-swift
+        product: AWSBedrockRuntime
+      - package: aws-sdk-swift
+        product: AWSSDKIdentity
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.minedock.MinedockKit

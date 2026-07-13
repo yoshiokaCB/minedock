@@ -151,6 +151,100 @@ final class IssueComposerViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.saveState, .idle)
     }
 
+    func testAIDraftPendingChangesAffectUnsavedChanges() {
+        let viewModel = IssueComposerViewModel(
+            project: project,
+            context: context,
+            service: StubIssueComposerRedmineService()
+        )
+
+        XCTAssertFalse(viewModel.hasUnsavedChanges)
+
+        viewModel.aiDraftHasPendingChanges = true
+
+        XCTAssertTrue(viewModel.hasUnsavedChanges)
+
+        viewModel.aiDraftHasPendingChanges = false
+
+        XCTAssertFalse(viewModel.hasUnsavedChanges)
+    }
+
+    func testAIProposalPendingChangesAffectUnsavedChanges() {
+        let viewModel = IssueComposerViewModel(
+            project: project,
+            context: context,
+            service: StubIssueComposerRedmineService()
+        )
+
+        XCTAssertFalse(viewModel.hasUnsavedChanges)
+
+        viewModel.aiProposalHasPendingChanges = true
+
+        XCTAssertTrue(viewModel.hasUnsavedChanges)
+
+        viewModel.aiProposalHasPendingChanges = false
+
+        XCTAssertFalse(viewModel.hasUnsavedChanges)
+    }
+
+    func testDraftAssistApplyUpdatesSubjectAndDescriptionAndRemainsEditable() async {
+        let service = SessionAIServiceMock(plans: [
+            .fragments(["件名: 生成された件名\n---\n生成された説明文"])
+        ])
+        let viewModel = IssueComposerViewModel(
+            project: project,
+            context: context,
+            service: StubIssueComposerRedmineService(),
+            aiService: service
+        )
+        viewModel.draftAssistSession.brief = "ログインできない"
+
+        await viewModel.draftAssistSession.generate()
+
+        // 生成完了で提案が未確定になり、コンポーザの破棄確認へ集約される。
+        XCTAssertTrue(viewModel.aiDraftHasPendingChanges)
+        XCTAssertTrue(viewModel.hasUnsavedChanges)
+
+        viewModel.draftAssistSession.apply()
+
+        XCTAssertEqual(viewModel.draft.subject, "生成された件名")
+        XCTAssertEqual(viewModel.draft.description, "生成された説明文")
+        XCTAssertFalse(viewModel.aiDraftHasPendingChanges)
+
+        // 適用後も件名・説明文欄はユーザーが編集可能なまま（要件 7.3）。
+        viewModel.draft.subject = "ユーザー編集後の件名"
+        viewModel.draft.description = "ユーザー編集後の説明文"
+
+        XCTAssertEqual(viewModel.draft.subject, "ユーザー編集後の件名")
+        XCTAssertEqual(viewModel.draft.description, "ユーザー編集後の説明文")
+    }
+
+    func testDescriptionProposalSessionAppliesToDescriptionAndBridgesPending() async {
+        let service = SessionAIServiceMock(plans: [.fragments(["校正済みの説明文"])])
+        let viewModel = IssueComposerViewModel(
+            project: project,
+            context: context,
+            service: StubIssueComposerRedmineService(),
+            aiService: service
+        )
+        viewModel.draft.description = "校正まえの説明文"
+
+        let session = viewModel.makeDescriptionProposalSession(action: .proofread)
+        await session.start()
+
+        XCTAssertTrue(viewModel.aiProposalHasPendingChanges)
+        XCTAssertTrue(viewModel.hasUnsavedChanges)
+
+        session.apply()
+
+        XCTAssertEqual(viewModel.draft.description, "校正済みの説明文")
+        XCTAssertFalse(viewModel.aiProposalHasPendingChanges)
+
+        // 適用後も説明文欄はユーザーが編集可能なまま。
+        viewModel.draft.description = "適用後にさらに編集"
+        XCTAssertEqual(viewModel.draft.description, "適用後にさらに編集")
+    }
+
     func testCreateBlocksProjectWithoutTrackers() async {
         let service = StubIssueComposerRedmineService()
         service.metadataResults = [.success(IssueCreationMetadata(
