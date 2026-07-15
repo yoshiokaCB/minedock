@@ -38,6 +38,12 @@ public struct ShellCommands: Commands {
             }
             .keyboardShortcut("r", modifiers: [.command])
 
+            Button("チケット検索") {
+                coordinator?.presentSearch()
+            }
+            .keyboardShortcut("f", modifiers: [.command, .shift])
+            .disabled(coordinator?.serverViewModel.activeContext == nil)
+
             Button("編集 / プレビューを切り替え") {
                 editorPreviewToggle?.toggle()
             }

@@ -35,6 +35,7 @@ final class AppCoordinator: ObservableObject {
     let localFileService: LocalFileService
     private let redmineService: RedmineService
     private let aiService: AIService
+    private let aiSettingsController: AISettingsController
     private let issueViewHistory: IssueViewHistoryStore
 
     /// 現在アプリ全体へ適用中のテーマ。
@@ -46,6 +47,10 @@ final class AppCoordinator: ObservableObject {
     @Published var requestedFocus: ShellPane?
     /// チケット作成フォームのシート表示を駆動する。
     @Published var composer: IssueComposerViewModel?
+    /// チケット検索シートの表示を駆動する。
+    @Published var searchViewModel: SearchViewModel?
+    /// プロジェクトサマリーシートの表示を駆動する。
+    @Published var projectSummarySession: ProjectSummarySession?
     /// 未保存変更の破棄確認ダイアログを駆動する。
     @Published var pendingDiscard: PendingDiscard?
 
@@ -57,6 +62,7 @@ final class AppCoordinator: ObservableObject {
         contentRenderer: ContentRenderer,
         localFileService: LocalFileService,
         aiService: AIService = DisabledAIService(),
+        aiSettingsController: AISettingsController = AIEnvironment.shared.settings,
         issueViewHistory: IssueViewHistoryStore = InMemoryIssueViewHistoryStore(),
         theme: AppTheme = .light
     ) {
@@ -64,6 +70,7 @@ final class AppCoordinator: ObservableObject {
         self.localFileService = localFileService
         self.redmineService = redmineService
         self.aiService = aiService
+        self.aiSettingsController = aiSettingsController
         self.issueViewHistory = issueViewHistory
 
         self.serverViewModel = ServerViewModel(
@@ -118,6 +125,7 @@ final class AppCoordinator: ObservableObject {
             contentRenderer: CompositeContentRenderer(),
             localFileService: DefaultLocalFileService(),
             aiService: aiEnvironment.service,
+            aiSettingsController: aiEnvironment.settings,
             issueViewHistory: aiEnvironment.issueViewHistory
         )
     }
@@ -158,6 +166,8 @@ final class AppCoordinator: ObservableObject {
 
     private func selectServerNow(_ serverId: ServerID) async {
         selectedProject = nil
+        dismissSearch()
+        dismissProjectSummary()
         await serverViewModel.selectServer(serverId)
         guard let context = serverViewModel.activeContext else { return }
         activate(context: context)
@@ -174,6 +184,11 @@ final class AppCoordinator: ObservableObject {
 
     /// ツリーで選択されたチケットを中央ペインのタブで開く（要件 3.1, 3.3）。
     func openIssue(_ id: Int) async {
+        await issueViewModel.openIssue(id)
+    }
+
+    /// コンポーザを表示したまま、既存チケットを中央ペインのタブで開く。
+    func openIssueKeepingComposer(_ id: Int) async {
         await issueViewModel.openIssue(id)
     }
 
@@ -328,6 +343,10 @@ final class AppCoordinator: ObservableObject {
 
     // MARK: - 4.1 / 4.5 / 4.6 チケット作成フロー
 
+    private var hasPresentedSheet: Bool {
+        composer != nil || searchViewModel != nil || projectSummarySession != nil
+    }
+
     var canCreateIssueFromToolbar: Bool {
         selectedProject != nil && serverViewModel.activeContext != nil
     }
@@ -338,7 +357,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     func presentIssueComposer(project: Project) {
-        guard let context = serverViewModel.activeContext else { return }
+        guard !hasPresentedSheet, let context = serverViewModel.activeContext else { return }
 
         let viewModel = IssueComposerViewModel(
             project: project,
@@ -354,7 +373,61 @@ final class AppCoordinator: ObservableObject {
                 await self.treeViewModel.refreshIssues(projectId: project.id)
             }
         }
+        viewModel.onOpenExistingIssue = { [weak self] issueID in
+            Task { await self?.openIssueKeepingComposer(issueID) }
+        }
         composer = viewModel
+    }
+
+    // MARK: - 検索・プロジェクトサマリー
+
+    func presentSearch() {
+        guard
+            !hasPresentedSheet,
+            let context = serverViewModel.activeContext
+        else { return }
+
+        let viewModel = SearchViewModel(
+            context: context,
+            projects: treeViewModel.projectsState.value ?? [],
+            filterMetadata: issueViewModel.filterMetadataState.value ?? IssueFilterMetadata(),
+            redmineService: redmineService,
+            settingsController: aiSettingsController,
+            interpretationSession: SearchInterpretationSession(
+                runner: AIStructuredTaskRunner(service: aiService)
+            )
+        )
+        viewModel.onOpenIssue = { [weak self, weak viewModel] issueID in
+            guard let self, self.searchViewModel === viewModel else { return }
+            self.dismissSearch()
+            Task { await self.openIssue(issueID) }
+        }
+        searchViewModel = viewModel
+    }
+
+    func dismissSearch() {
+        searchViewModel?.cancelInterpretation()
+        searchViewModel = nil
+    }
+
+    func presentProjectSummaryForSelectedProject() {
+        guard
+            !hasPresentedSheet,
+            let context = serverViewModel.activeContext,
+            let selectedProject
+        else { return }
+
+        projectSummarySession = ProjectSummarySession(
+            context: context,
+            project: selectedProject,
+            redmineService: redmineService,
+            service: aiService
+        )
+    }
+
+    func dismissProjectSummary() {
+        projectSummarySession?.cancel()
+        projectSummarySession = nil
     }
 
     private func discardAllUnsavedChanges() {

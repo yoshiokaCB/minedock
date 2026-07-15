@@ -57,6 +57,52 @@ actor RedmineAPIClient {
         return try await sendPaged(request, itemsKey: "issues", page: page)
     }
 
+    /// チケットに限定した全文検索をページ取得する。
+    ///
+    /// プロジェクト識別子がある場合はプロジェクト配下の Search API を使用する。
+    func search(
+        query: String,
+        projectIdentifier: String?,
+        page: PageRequest
+    ) async throws -> Page<SearchResultDTO> {
+        let path: String
+        if let projectIdentifier, !projectIdentifier.isEmpty {
+            path = "/projects/\(projectIdentifier)/search.json"
+        } else {
+            path = "/search.json"
+        }
+        let request = try makeRequest(
+            path: path,
+            queryItems: [
+                URLQueryItem(name: "q", value: query),
+                URLQueryItem(name: "issues", value: "1")
+            ] + pageQuery(page)
+        )
+        return try await sendPaged(request, itemsKey: "results", page: page)
+    }
+
+    /// 検索条件付きでチケット一覧をページ取得する。
+    ///
+    /// `issueIds` は Search API の候補絞り込み用で、Redmine の上限に合わせ先頭 100 件だけ送る。
+    func issues(
+        criteria: IssueSearchCriteria,
+        page: PageRequest,
+        issueIds: [Int] = [],
+        subjectContains: String? = nil,
+        sort: String? = nil
+    ) async throws -> Page<IssueDTO> {
+        let request = try makeRequest(
+            path: "/issues.json",
+            queryItems: searchCriteriaQuery(
+                criteria,
+                issueIds: issueIds,
+                subjectContains: subjectContains,
+                sort: sort
+            ) + pageQuery(page)
+        )
+        return try await sendPaged(request, itemsKey: "issues", page: page)
+    }
+
     /// チケット詳細を取得する（`include` で関連リソースを付加）。
     func issue(id: Int, include: [IssueInclude]) async throws -> IssueDTO {
         var query: [URLQueryItem] = []
@@ -228,6 +274,78 @@ actor RedmineAPIClient {
         }
         return items
     }
+
+    private func searchCriteriaQuery(
+        _ criteria: IssueSearchCriteria,
+        issueIds: [Int],
+        subjectContains: String?,
+        sort: String?
+    ) -> [URLQueryItem] {
+        var items: [URLQueryItem] = []
+        let ids = issueIds.prefix(PageRequest.maxLimit)
+        if !ids.isEmpty {
+            items.append(URLQueryItem(name: "issue_id", value: ids.map(String.init).joined(separator: ",")))
+        }
+        if let projectId = criteria.projectId {
+            items.append(URLQueryItem(name: "project_id", value: String(projectId)))
+        }
+
+        switch criteria.statusScope {
+        case .any:
+            items.append(URLQueryItem(name: "status_id", value: "*"))
+        case .open:
+            items.append(URLQueryItem(name: "status_id", value: "open"))
+        case .closed:
+            items.append(URLQueryItem(name: "status_id", value: "closed"))
+        case .specific(let id):
+            items.append(URLQueryItem(name: "status_id", value: String(id)))
+        }
+
+        switch criteria.assignee {
+        case .some(.me):
+            items.append(URLQueryItem(name: "assigned_to_id", value: "me"))
+        case .some(.user(let id)):
+            items.append(URLQueryItem(name: "assigned_to_id", value: String(id)))
+        case nil:
+            break
+        }
+
+        if let value = dateRangeQuery(criteria.createdRange) {
+            items.append(URLQueryItem(name: "created_on", value: value))
+        }
+        if let value = dateRangeQuery(criteria.updatedRange) {
+            items.append(URLQueryItem(name: "updated_on", value: value))
+        }
+        if let subjectContains, !subjectContains.isEmpty {
+            items.append(URLQueryItem(name: "subject", value: "~\(subjectContains)"))
+        }
+        if let sort, !sort.isEmpty {
+            items.append(URLQueryItem(name: "sort", value: sort))
+        }
+        return items
+    }
+
+    private func dateRangeQuery(_ range: SearchDateRange?) -> String? {
+        guard let range else { return nil }
+        switch (range.from, range.to) {
+        case (.some(let from), .some(let to)):
+            return "><\(Self.dateOnlyFormatter.string(from: from))|\(Self.dateOnlyFormatter.string(from: to))"
+        case (.some(let from), nil):
+            return ">=\(Self.dateOnlyFormatter.string(from: from))"
+        case (nil, .some(let to)):
+            return "<=\(Self.dateOnlyFormatter.string(from: to))"
+        case (nil, nil):
+            return nil
+        }
+    }
+
+    private static let dateOnlyFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
 
     // MARK: - 送信とデコード
 

@@ -13,6 +13,10 @@ enum AITaskKind: Equatable {
     case issueSummary                  // チケット要約（5.2）
     case updateSummary                 // 更新差分要約（6.2）
     case issueDraft                    // 作成支援（7.2）
+    case searchInterpretation          // 自然文から検索条件を解釈
+    case relatedIssuesRanking          // 関連チケット候補をランク付け
+    case duplicateDetection            // 起票前の重複候補を判定
+    case projectSummary                // プロジェクト集約を要約
 }
 
 /// 1 回のテキスト生成タスク（プロンプト構築済み・自己完結）。

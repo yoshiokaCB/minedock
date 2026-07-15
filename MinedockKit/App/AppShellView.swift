@@ -15,6 +15,7 @@ enum ShellPane: Hashable {
 struct AppShellView: View {
     @ObservedObject var coordinator: AppCoordinator
     @Environment(\.colorScheme) private var colorScheme
+    @EnvironmentObject private var aiSettingsController: AISettingsController
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var pendingDiscardSheetAlertID: UUID?
     @FocusState private var focusedPane: ShellPane?
@@ -46,6 +47,16 @@ struct AppShellView: View {
         .sheet(isPresented: composerPresentedBinding) {
             if let composer = coordinator.composer {
                 IssueComposerView(viewModel: composer)
+            }
+        }
+        .sheet(isPresented: searchPresentedBinding) {
+            if let searchViewModel = coordinator.searchViewModel {
+                SearchPanelView(viewModel: searchViewModel)
+            }
+        }
+        .sheet(isPresented: projectSummaryPresentedBinding) {
+            if let projectSummarySession = coordinator.projectSummarySession {
+                ProjectSummaryPanel(session: projectSummarySession)
             }
         }
         .confirmationDialog(
@@ -129,6 +140,27 @@ struct AppShellView: View {
 
             ToolbarItem(placement: .primaryAction) {
                 Button {
+                    coordinator.presentSearch()
+                } label: {
+                    Label("チケット検索", systemImage: "magnifyingglass")
+                }
+                .disabled(coordinator.serverViewModel.activeContext == nil)
+                .accessibilityIdentifier("toolbarSearch")
+            }
+
+            if coordinator.selectedProject != nil && aiSettingsController.isEnabled {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        coordinator.presentProjectSummaryForSelectedProject()
+                    } label: {
+                        Label("プロジェクトサマリー", systemImage: "sparkles")
+                    }
+                    .accessibilityIdentifier("toolbarProjectSummary")
+                }
+            }
+
+            ToolbarItem(placement: .primaryAction) {
+                Button {
                     coordinator.presentIssueComposerForSelectedProject()
                 } label: {
                     Label("新規チケット作成", systemImage: "square.and.pencil")
@@ -145,6 +177,28 @@ struct AppShellView: View {
             set: { isPresented in
                 if !isPresented {
                     coordinator.requestDismissComposer()
+                }
+            }
+        )
+    }
+
+    private var searchPresentedBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.searchViewModel != nil },
+            set: { isPresented in
+                if !isPresented {
+                    coordinator.dismissSearch()
+                }
+            }
+        )
+    }
+
+    private var projectSummaryPresentedBinding: Binding<Bool> {
+        Binding(
+            get: { coordinator.projectSummarySession != nil },
+            set: { isPresented in
+                if !isPresented {
+                    coordinator.dismissProjectSummary()
                 }
             }
         )

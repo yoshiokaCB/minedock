@@ -97,6 +97,15 @@ struct ProjectDTO: Decodable, Equatable {
 
 // MARK: - チケット
 
+/// `/search.json` のチケット検索結果。
+struct SearchResultDTO: Decodable, Equatable {
+    let id: Int
+    let title: String?
+    let type: String?
+    let description: String?
+    let datetime: String?
+}
+
 struct IssueResponseDTO: Decodable {
     let issue: IssueDTO
 }

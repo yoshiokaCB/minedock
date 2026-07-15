@@ -21,6 +21,12 @@ struct JournalExcerpt: Equatable {
 /// 要約系プロンプトへ入れる明示入力の文字数を制限する。
 struct AIInputBudget: Equatable {
     static let defaultMaxCharacters = 40_000
+    static let searchQueryMaxCharacters = 2_000
+    static let discoveryDescriptionMaxCharacters = 4_000
+    static let discoveryCandidateMaxCount = 20
+    static let discoveryExcerptMaxCharacters = 300
+    static let projectRecentIssueMaxCount = 20
+    static let projectHighPriorityIssueMaxCount = 15
 
     let maxCharacters: Int
 
