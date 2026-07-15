@@ -4,6 +4,14 @@ enum DuplicateConfidence: String, Equatable, Decodable {
     case high
     case medium
     case low
+
+    var severityRank: Int {
+        switch self {
+        case .high: return 3
+        case .medium: return 2
+        case .low: return 1
+        }
+    }
 }
 
 struct DuplicateFinding: Equatable {

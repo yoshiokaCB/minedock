@@ -33,6 +33,37 @@ final class IssueComposerDuplicatePreflightTests: XCTestCase {
         XCTAssertNil(viewModel.duplicateWarning)
     }
 
+    func testDuplicateWarningUsesHighestConfidenceFindingInsteadOfFirstFinding() async {
+        let composerService = PreflightComposerService()
+        let discovery = DiscoveryRedmineServiceSpy()
+        let highConfidenceCandidate = IssueSearchCandidate(
+            id: 8,
+            title: "Existing critical auth failure",
+            excerpt: "Cannot sign in after reset",
+            isClosed: false,
+            updatedOn: nil
+        )
+        discovery.candidateResults = [.success([candidate, highConfidenceCandidate])]
+        let ai = SessionAIServiceMock(plans: [.fragments([
+            #"{"duplicates":[{"id":7,"confidence":"low","reason":"possible"},{"id":8,"confidence":"high","reason":"same failure"}]}"#
+        ])])
+        let viewModel = makeViewModel(
+            composerService: composerService,
+            discovery: discovery,
+            ai: ai,
+            enabled: true
+        )
+        await prepare(viewModel)
+
+        await viewModel.requestCreate()
+
+        XCTAssertEqual(viewModel.duplicateWarning?.finding.id, 8)
+        XCTAssertEqual(viewModel.duplicateWarning?.finding.confidence, .high)
+        XCTAssertEqual(viewModel.duplicateWarning?.finding.reason, "same failure")
+        XCTAssertEqual(viewModel.duplicateWarning?.candidate, highConfidenceCandidate)
+        XCTAssertTrue(composerService.createdDrafts.isEmpty)
+    }
+
     func testAIDisabledAndDetectionFailureProceedThroughExistingCreate() async {
         for enabled in [false, true] {
             let composerService = PreflightComposerService()

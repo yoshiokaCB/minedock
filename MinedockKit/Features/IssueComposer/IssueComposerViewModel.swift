@@ -215,7 +215,10 @@ final class IssueComposerViewModel: ObservableObject {
         switch result {
         case .duplicatesFound(let verdict, let candidates):
             guard
-                let finding = verdict.findings.first,
+                let highestConfidenceRank = verdict.findings.map(\.confidence.severityRank).max(),
+                let finding = verdict.findings.first(where: {
+                    $0.confidence.severityRank == highestConfidenceRank
+                }),
                 let candidate = candidates.first(where: { $0.id == finding.id })
             else {
                 await create()
