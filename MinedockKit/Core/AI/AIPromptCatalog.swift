@@ -22,6 +22,8 @@ struct JournalExcerpt: Equatable {
 struct AIInputBudget: Equatable {
     static let defaultMaxCharacters = 40_000
     static let searchQueryMaxCharacters = 2_000
+    /// AI 入力予算とは別に、URI の長大化による HTTP 414 を避ける Redmine 検索 q パラメータ用の短い上限。
+    static let candidateSearchQueryMaxCharacters = 200
     static let discoveryDescriptionMaxCharacters = 4_000
     static let discoveryCandidateMaxCount = 20
     static let discoveryExcerptMaxCharacters = 300

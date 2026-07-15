@@ -40,6 +40,30 @@ final class RelatedIssuesSessionTests: XCTestCase {
         XCTAssertEqual(aiCallCount, 0)
     }
 
+    func testCandidateSearchQueryLimitsLongDescription() async {
+        let redmine = DiscoveryRedmineServiceSpy()
+        redmine.candidateResults = [.success([])]
+        let ai = SessionAIServiceMock()
+        let session = RelatedIssuesSession(
+            context: .stub(),
+            issue: Issue(
+                id: 1,
+                subject: "認証エラー",
+                description: String(repeating: "長い説明文", count: 1_001)
+            ),
+            projectIdentifier: nil,
+            redmineService: redmine,
+            runner: AIStructuredTaskRunner(service: ai)
+        )
+
+        await session.run()
+
+        guard let query = redmine.candidateCalls.first?.query else {
+            return XCTFail("候補検索クエリの記録を期待")
+        }
+        XCTAssertLessThanOrEqual(query.count, AIInputBudget.candidateSearchQueryMaxCharacters)
+    }
+
     func testParseAndAIFailuresAreRetryableFailures() async {
         let redmine = DiscoveryRedmineServiceSpy()
         redmine.candidateResults = [.success([candidate(2)]), .success([candidate(2)])]

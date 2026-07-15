@@ -91,11 +91,12 @@ final class DuplicateDetectionSession: ObservableObject {
 
     private func performCheck(subject: String, description: String) async -> DuplicateCheckResult {
         guard !Task.isCancelled else { return .skipped(reason: .cancelled) }
-        let query = [
+        let query = String([
             subject.trimmingCharacters(in: .whitespacesAndNewlines),
-            String(description.prefix(AIInputBudget.discoveryDescriptionMaxCharacters))
+            String(description.prefix(AIInputBudget.candidateSearchQueryMaxCharacters))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         ].filter { !$0.isEmpty }.joined(separator: " ")
+            .prefix(AIInputBudget.candidateSearchQueryMaxCharacters))
 
         let candidateResult = await redmineService.searchIssueCandidates(
             context,
@@ -153,4 +154,3 @@ private enum TimedResult {
     case timedOut
     case cancelled
 }
-

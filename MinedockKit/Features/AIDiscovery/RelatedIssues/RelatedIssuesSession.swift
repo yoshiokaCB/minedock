@@ -139,11 +139,12 @@ final class RelatedIssuesSession: ObservableObject {
     }
 
     private var candidateQuery: String {
-        [
+        String([
             issue.subject.trimmingCharacters(in: .whitespacesAndNewlines),
-            String(issue.description.prefix(AIInputBudget.discoveryDescriptionMaxCharacters))
+            String(issue.description.prefix(AIInputBudget.candidateSearchQueryMaxCharacters))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         ].filter { !$0.isEmpty }.joined(separator: " ")
+            .prefix(AIInputBudget.candidateSearchQueryMaxCharacters))
     }
 
     private func finish(runID: UUID, phase newPhase: RelatedIssuesPhase) {
@@ -178,4 +179,3 @@ final class RelatedIssuesSession: ObservableObject {
         }
     }
 }
-

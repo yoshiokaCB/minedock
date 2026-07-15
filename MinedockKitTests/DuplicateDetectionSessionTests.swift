@@ -35,6 +35,23 @@ final class DuplicateDetectionSessionTests: XCTestCase {
         XCTAssertEqual(aiCallCount, 0)
     }
 
+    func testCandidateSearchQueryLimitsLongDescription() async {
+        let redmine = DiscoveryRedmineServiceSpy()
+        redmine.candidateResults = [.success([])]
+        let ai = SessionAIServiceMock()
+        let session = makeSession(redmine: redmine, ai: ai)
+
+        _ = await session.check(
+            subject: "認証エラー",
+            description: String(repeating: "長い説明文", count: 1_001)
+        )
+
+        guard let query = redmine.candidateCalls.first?.query else {
+            return XCTFail("候補検索クエリの記録を期待")
+        }
+        XCTAssertLessThanOrEqual(query.count, AIInputBudget.candidateSearchQueryMaxCharacters)
+    }
+
     func testValidationFailureAndZeroCandidatesCollapseToSkipped() async {
         let redmine = DiscoveryRedmineServiceSpy()
         redmine.candidateResults = [.success([candidate(4)]), .success([])]
