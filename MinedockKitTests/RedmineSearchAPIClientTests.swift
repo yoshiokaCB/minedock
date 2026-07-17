@@ -33,9 +33,42 @@ final class RedmineSearchAPIClientTests: XCTestCase {
         let query = queryItems(request)
         XCTAssertEqual(query["q"], "認証 エラー")
         XCTAssertEqual(query["issues"], "1")
+        XCTAssertNil(query["all_words"])
         XCTAssertEqual(query["offset"], "0")
         XCTAssertEqual(query["limit"], "100")
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-Redmine-API-Key"), "api-key")
+    }
+
+    func testSearchAddsAllWordsZeroForORSearch() async throws {
+        MockURLProtocol.handler = { _ in
+            (200, Data(#"{"results":[],"total_count":0,"offset":0,"limit":25}"#.utf8))
+        }
+
+        _ = try await makeClient().search(
+            query: "認証 エラー",
+            projectIdentifier: nil,
+            page: .first(),
+            allWords: false
+        )
+
+        let request = try XCTUnwrap(MockURLProtocol.recordedRequests.first)
+        XCTAssertEqual(queryItems(request)["all_words"], "0")
+    }
+
+    func testSearchOmitsAllWordsForExplicitANDSearch() async throws {
+        MockURLProtocol.handler = { _ in
+            (200, Data(#"{"results":[],"total_count":0,"offset":0,"limit":25}"#.utf8))
+        }
+
+        _ = try await makeClient().search(
+            query: "認証 エラー",
+            projectIdentifier: nil,
+            page: .first(),
+            allWords: true
+        )
+
+        let request = try XCTUnwrap(MockURLProtocol.recordedRequests.first)
+        XCTAssertNil(queryItems(request)["all_words"])
     }
 
     func testIssueSearchCriteriaMapsIDsRangesStatusAssigneeSubjectAndSort() async throws {

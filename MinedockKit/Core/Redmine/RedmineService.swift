@@ -20,7 +20,7 @@ protocol RedmineService {
     func loadWikiPage(_ ctx: RedmineServerContext, projectId: String, title: String) async -> Result<WikiPage, AppError>
     func loadFilterMetadata(_ ctx: RedmineServerContext, projectId: String) async -> Result<IssueFilterMetadata, AppError>
     func searchIssues(_ ctx: RedmineServerContext, criteria: IssueSearchCriteria, page: PageRequest) async -> Result<Page<Issue>, AppError>
-    func searchIssueCandidates(_ ctx: RedmineServerContext, query: String, projectIdentifier: String?, limit: Int) async -> Result<[IssueSearchCandidate], AppError>
+    func searchIssueCandidates(_ ctx: RedmineServerContext, query: String, projectIdentifier: String?, limit: Int, allWords: Bool) async -> Result<[IssueSearchCandidate], AppError>
     func loadProjectIssueAggregate(_ ctx: RedmineServerContext, project: Project) async -> Result<ProjectIssueAggregate, AppError>
 }
 
@@ -195,7 +195,8 @@ actor DefaultRedmineService: RedmineService {
         _ ctx: RedmineServerContext,
         query: String,
         projectIdentifier: String?,
-        limit: Int
+        limit: Int,
+        allWords: Bool
     ) async -> Result<[IssueSearchCandidate], AppError> {
         await switchContextIfNeeded(ctx)
         let client = clientFactory.makeClient(for: ctx)
@@ -209,7 +210,8 @@ actor DefaultRedmineService: RedmineService {
             let page = try await client.search(
                 query: normalizedQuery,
                 projectIdentifier: projectIdentifier,
-                page: .first(limit: min(max(1, limit), PageRequest.maxLimit))
+                page: .first(limit: min(max(1, limit), PageRequest.maxLimit)),
+                allWords: allWords
             )
             return .success(RedmineMapper.searchCandidates(from: page))
         } catch AppError.notFound {

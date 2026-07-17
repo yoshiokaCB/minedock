@@ -50,6 +50,7 @@ final class DuplicateDetectionSessionTests: XCTestCase {
             return XCTFail("候補検索クエリの記録を期待")
         }
         XCTAssertLessThanOrEqual(query.count, AIInputBudget.candidateSearchQueryMaxCharacters)
+        XCTAssertEqual(redmine.candidateCalls.first?.allWords, true)
     }
 
     func testValidationFailureAndZeroCandidatesCollapseToSkipped() async {

@@ -19,6 +19,7 @@ final class RelatedIssuesSessionTests: XCTestCase {
 
         XCTAssertEqual(redmine.candidateCalls.first?.limit, 30)
         XCTAssertEqual(redmine.candidateCalls.first?.projectIdentifier, "alpha")
+        XCTAssertEqual(redmine.candidateCalls.first?.allWords, false)
         guard case .loaded(let items) = session.phase else { return XCTFail("loaded を期待") }
         XCTAssertEqual(items.map(\.candidate.id), [2, 3])
         let streamedTasks = await ai.streamedTasks
@@ -40,16 +41,17 @@ final class RelatedIssuesSessionTests: XCTestCase {
         XCTAssertEqual(aiCallCount, 0)
     }
 
-    func testCandidateSearchQueryLimitsLongDescription() async {
+    func testCandidateSearchUsesTrimmedSubjectOnlyWithORSearchAndCharacterLimit() async {
         let redmine = DiscoveryRedmineServiceSpy()
         redmine.candidateResults = [.success([])]
         let ai = SessionAIServiceMock()
+        let subject = String(repeating: "認証エラー", count: 100)
         let session = RelatedIssuesSession(
             context: .stub(),
             issue: Issue(
                 id: 1,
-                subject: "認証エラー",
-                description: String(repeating: "長い説明文", count: 1_001)
+                subject: "  \(subject)  ",
+                description: "検索クエリに含めない説明文"
             ),
             projectIdentifier: nil,
             redmineService: redmine,
@@ -61,7 +63,40 @@ final class RelatedIssuesSessionTests: XCTestCase {
         guard let query = redmine.candidateCalls.first?.query else {
             return XCTFail("候補検索クエリの記録を期待")
         }
+        XCTAssertEqual(
+            query,
+            String(subject.prefix(AIInputBudget.candidateSearchQueryMaxCharacters))
+        )
+        XCTAssertFalse(query.contains("検索クエリに含めない説明文"))
         XCTAssertLessThanOrEqual(query.count, AIInputBudget.candidateSearchQueryMaxCharacters)
+        XCTAssertEqual(redmine.candidateCalls.first?.allWords, false)
+    }
+
+    func testRankingBelowMinimumRelevanceScoreBecomesEmpty() async {
+        let redmine = DiscoveryRedmineServiceSpy()
+        redmine.candidateResults = [.success([candidate(2)])]
+        let ai = SessionAIServiceMock(plans: [.fragments([
+            #"{"ranked":[{"id":2,"score":29,"reason":"weak"}]}"#
+        ])])
+        let session = makeSession(redmine: redmine, ai: ai)
+
+        await session.run()
+
+        XCTAssertEqual(session.phase, .empty)
+    }
+
+    func testRankingKeepsOnlyItemsAtOrAboveMinimumRelevanceScore() async {
+        let redmine = DiscoveryRedmineServiceSpy()
+        redmine.candidateResults = [.success([candidate(2), candidate(3), candidate(4)])]
+        let ai = SessionAIServiceMock(plans: [.fragments([
+            #"{"ranked":[{"id":2,"score":29,"reason":"weak"},{"id":3,"score":30,"reason":"enough"},{"id":4,"score":80,"reason":"strong"}]}"#
+        ])])
+        let session = makeSession(redmine: redmine, ai: ai)
+
+        await session.run()
+
+        guard case .loaded(let items) = session.phase else { return XCTFail("loaded を期待") }
+        XCTAssertEqual(items.map(\.candidate.id), [4, 3])
     }
 
     func testParseAndAIFailuresAreRetryableFailures() async {

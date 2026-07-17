@@ -119,7 +119,8 @@ extension RedmineService {
         _ ctx: RedmineServerContext,
         query: String,
         projectIdentifier: String?,
-        limit: Int
+        limit: Int,
+        allWords: Bool
     ) async -> Result<[IssueSearchCandidate], AppError> {
         .success([])
     }

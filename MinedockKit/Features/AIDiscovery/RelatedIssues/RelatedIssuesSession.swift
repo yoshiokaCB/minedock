@@ -19,6 +19,9 @@ enum RelatedIssuesPhase: Equatable {
 
 @MainActor
 final class RelatedIssuesSession: ObservableObject {
+    /// OR 検索で広げた候補のノイズを抑えるための表示閾値。
+    static let minimumRelevanceScore = 30
+
     @Published private(set) var phase: RelatedIssuesPhase = .idle
     var onOpenIssue: ((Int) -> Void)?
 
@@ -56,7 +59,8 @@ final class RelatedIssuesSession: ObservableObject {
                 self.context,
                 query: self.candidateQuery,
                 projectIdentifier: self.projectIdentifier,
-                limit: 30
+                limit: 30,
+                allWords: false
             )
             guard self.isCurrentRun(runID) else { return }
 
@@ -126,24 +130,23 @@ final class RelatedIssuesSession: ObservableObject {
                 return
             }
             let candidatesByID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
-            let items = ranked.compactMap { rankedIssue -> RelatedIssueItem? in
-                guard let candidate = candidatesByID[rankedIssue.id] else { return nil }
-                return RelatedIssueItem(
-                    candidate: candidate,
-                    score: rankedIssue.score,
-                    reason: rankedIssue.reason
-                )
-            }.sorted { $0.score > $1.score }
+            let items = ranked
+                .filter { $0.score >= Self.minimumRelevanceScore }
+                .compactMap { rankedIssue -> RelatedIssueItem? in
+                    guard let candidate = candidatesByID[rankedIssue.id] else { return nil }
+                    return RelatedIssueItem(
+                        candidate: candidate,
+                        score: rankedIssue.score,
+                        reason: rankedIssue.reason
+                    )
+                }
+                .sorted { $0.score > $1.score }
             finish(runID: runID, phase: items.isEmpty ? .empty : .loaded(items))
         }
     }
 
     private var candidateQuery: String {
-        String([
-            issue.subject.trimmingCharacters(in: .whitespacesAndNewlines),
-            String(issue.description.prefix(AIInputBudget.candidateSearchQueryMaxCharacters))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        ].filter { !$0.isEmpty }.joined(separator: " ")
+        String(issue.subject.trimmingCharacters(in: .whitespacesAndNewlines)
             .prefix(AIInputBudget.candidateSearchQueryMaxCharacters))
     }
 

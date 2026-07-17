@@ -63,7 +63,8 @@ actor RedmineAPIClient {
     func search(
         query: String,
         projectIdentifier: String?,
-        page: PageRequest
+        page: PageRequest,
+        allWords: Bool = true
     ) async throws -> Page<SearchResultDTO> {
         let path: String
         if let projectIdentifier, !projectIdentifier.isEmpty {
@@ -71,12 +72,16 @@ actor RedmineAPIClient {
         } else {
             path = "/search.json"
         }
+        var queryItems = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "issues", value: "1")
+        ]
+        if !allWords {
+            queryItems.append(URLQueryItem(name: "all_words", value: "0"))
+        }
         let request = try makeRequest(
             path: path,
-            queryItems: [
-                URLQueryItem(name: "q", value: query),
-                URLQueryItem(name: "issues", value: "1")
-            ] + pageQuery(page)
+            queryItems: queryItems + pageQuery(page)
         )
         return try await sendPaged(request, itemsKey: "results", page: page)
     }

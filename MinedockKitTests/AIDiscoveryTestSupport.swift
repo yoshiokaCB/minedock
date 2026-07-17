@@ -8,7 +8,7 @@ final class DiscoveryRedmineServiceSpy: RedmineService, @unchecked Sendable {
     var candidateDelayNanoseconds: UInt64 = 0
 
     private(set) var searchCalls: [(IssueSearchCriteria, PageRequest)] = []
-    private(set) var candidateCalls: [(query: String, projectIdentifier: String?, limit: Int)] = []
+    private(set) var candidateCalls: [(query: String, projectIdentifier: String?, limit: Int, allWords: Bool)] = []
     private(set) var aggregateProjects: [Project] = []
 
     func searchIssues(
@@ -27,9 +27,10 @@ final class DiscoveryRedmineServiceSpy: RedmineService, @unchecked Sendable {
         _ ctx: RedmineServerContext,
         query: String,
         projectIdentifier: String?,
-        limit: Int
+        limit: Int,
+        allWords: Bool
     ) async -> Result<[IssueSearchCandidate], AppError> {
-        candidateCalls.append((query, projectIdentifier, limit))
+        candidateCalls.append((query, projectIdentifier, limit, allWords))
         if candidateDelayNanoseconds > 0 {
             try? await Task.sleep(nanoseconds: candidateDelayNanoseconds)
         }
@@ -110,4 +111,3 @@ func waitForDiscoveryCondition(_ condition: @escaping () async -> Bool) async {
         await Task.yield()
     }
 }
-

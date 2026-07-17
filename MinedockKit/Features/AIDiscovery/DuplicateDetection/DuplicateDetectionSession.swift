@@ -102,7 +102,8 @@ final class DuplicateDetectionSession: ObservableObject {
             context,
             query: query,
             projectIdentifier: projectIdentifier,
-            limit: 20
+            limit: 20,
+            allWords: true
         )
         guard !Task.isCancelled else { return .skipped(reason: .cancelled) }
         guard case .success(let fetched) = candidateResult else {

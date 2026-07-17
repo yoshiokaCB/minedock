@@ -38,6 +38,7 @@ final class RedmineSearchServiceTests: XCTestCase {
         guard case .success(let page) = result else { return XCTFail("success を期待") }
         XCTAssertEqual(page.items.map(\.id), [12])
         XCTAssertEqual(MockURLProtocol.recordedRequests.count, 2)
+        XCTAssertNil(queryItems(MockURLProtocol.recordedRequests[0])["all_words"])
         let secondQuery = queryItems(MockURLProtocol.recordedRequests[1])
         XCTAssertEqual(secondQuery["issue_id"], "12")
         XCTAssertEqual(secondQuery["status_id"], "open")
@@ -88,7 +89,8 @@ final class RedmineSearchServiceTests: XCTestCase {
             makeContext(),
             query: "auth",
             projectIdentifier: nil,
-            limit: 20
+            limit: 20,
+            allWords: true
         )
 
         guard case .failure(.unsupported(_)) = result else {
@@ -105,7 +107,8 @@ final class RedmineSearchServiceTests: XCTestCase {
             makeContext(),
             query: "closed",
             projectIdentifier: "alpha",
-            limit: 20
+            limit: 20,
+            allWords: false
         )
 
         guard case .success(let candidates) = result else { return XCTFail("success を期待") }
@@ -114,6 +117,7 @@ final class RedmineSearchServiceTests: XCTestCase {
         XCTAssertTrue(candidates.first?.isClosed == true)
         XCTAssertNotNil(candidates.first?.updatedOn)
         XCTAssertEqual(MockURLProtocol.recordedRequests.first?.url?.path, "/projects/alpha/search.json")
+        XCTAssertEqual(queryItems(MockURLProtocol.recordedRequests[0])["all_words"], "0")
     }
 
     func testProjectAggregateUsesOnlyReadRequestsBuildsDistributionAndDoesNotCache() async {
