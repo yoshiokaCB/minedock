@@ -2,51 +2,83 @@ import SwiftUI
 
 struct SearchPanelState: Equatable {
     let issues: [Issue]
-    let isProcessing: Bool
+    let isSearching: Bool
+    let isReranking: Bool
     let showsEmptyState: Bool
     let errorMessage: String?
     let canLoadMore: Bool
+    let executedQueries: [String]
+    let notices: [SearchNotice]
+    let relevanceByID: [Int: RankedIssue]
 
-    init(resultsState: LoadState<Page<Issue>>, interpretationPhase: AIResponsePhase) {
-        let isInterpreting: Bool
-        if case .streaming = interpretationPhase {
-            isInterpreting = true
-        } else {
-            isInterpreting = false
+    init(
+        resultsState: LoadState<Page<Issue>>,
+        runPhase: SearchRunPhase,
+        executedQueries: [String] = [],
+        notices: [SearchNotice] = [],
+        relevanceByID: [Int: RankedIssue] = [:]
+    ) {
+        switch runPhase {
+        case .planning, .fetching:
+            isSearching = true
+        case .idle, .reranking:
+            isSearching = resultsState.isLoading
         }
+        isReranking = runPhase == .reranking
+        self.executedQueries = executedQueries
+        self.notices = Self.uniqueNotices(notices)
+        self.relevanceByID = relevanceByID
 
         switch resultsState {
         case .idle:
             issues = []
-            isProcessing = isInterpreting
             showsEmptyState = false
             errorMessage = nil
             canLoadMore = false
         case .loading:
             issues = []
-            isProcessing = true
             showsEmptyState = false
             errorMessage = nil
             canLoadMore = false
         case .loaded(let page):
             issues = page.items
-            isProcessing = isInterpreting
             showsEmptyState = page.items.isEmpty
             errorMessage = nil
             canLoadMore = page.hasNextPage
         case .error(let error):
             issues = []
-            isProcessing = isInterpreting
             showsEmptyState = false
             errorMessage = Self.message(for: error)
             canLoadMore = false
         }
     }
 
-    static func placeholder(isAIEnabled: Bool) -> String {
-        isAIEnabled
-            ? "自然な言葉でチケットを検索"
-            : "キーワードでチケットを検索"
+    var showsSearchCancelButton: Bool {
+        isSearching
+    }
+
+    var showsRerankCancelButton: Bool {
+        isReranking && !isSearching
+    }
+
+    var canRetry: Bool {
+        errorMessage != nil && !isSearching
+    }
+
+    func relevance(for issueID: Int) -> RankedIssue? {
+        relevanceByID[issueID]
+    }
+
+    static func placeholder(inputMode: SearchInputMode, isAIEnabled: Bool) -> String {
+        if !isAIEnabled || inputMode == .keyword {
+            return "キーワードでチケットを検索"
+        }
+        return "自然な言葉でチケットを検索"
+    }
+
+    private static func uniqueNotices(_ notices: [SearchNotice]) -> [SearchNotice] {
+        var seen: Set<SearchNotice.Kind> = []
+        return notices.filter { seen.insert($0.id).inserted }
     }
 
     private static func message(for error: AppError) -> String {
@@ -64,17 +96,18 @@ struct SearchPanelState: Equatable {
 struct SearchPanelView: View {
     @EnvironmentObject private var settingsController: AISettingsController
     @ObservedObject var viewModel: SearchViewModel
-    @ObservedObject private var interpretationSession: SearchInterpretationSession
 
     init(viewModel: SearchViewModel) {
         self.viewModel = viewModel
-        _interpretationSession = ObservedObject(wrappedValue: viewModel.interpretationSession)
     }
 
     var body: some View {
         let state = SearchPanelState(
             resultsState: viewModel.resultsState,
-            interpretationPhase: interpretationSession.phase
+            runPhase: viewModel.runPhase,
+            executedQueries: viewModel.executedQueries,
+            notices: viewModel.notices,
+            relevanceByID: viewModel.relevanceByID
         )
 
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.xl) {
@@ -82,27 +115,56 @@ struct SearchPanelView: View {
                 .font(DesignTokens.Typography.pageTitle)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
 
-            HStack(spacing: DesignTokens.Spacing.md) {
-                TextField(
-                    "検索",
-                    text: $viewModel.queryText,
-                    prompt: Text(SearchPanelState.placeholder(isAIEnabled: settingsController.isEnabled))
-                )
-                .labelsHidden()
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { submit() }
-                .accessibilityIdentifier("searchQueryField")
-
-                Button {
-                    submit()
-                } label: {
-                    Label("検索", systemImage: "magnifyingglass")
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
+                Picker("検索方法", selection: $viewModel.inputMode) {
+                    Text("自然文").tag(SearchInputMode.naturalLanguage)
+                    Text("キーワード").tag(SearchInputMode.keyword)
                 }
-                .disabled(
-                    viewModel.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || state.isProcessing
-                )
-                .accessibilityIdentifier("searchRunButton")
+                .pickerStyle(.segmented)
+                .disabled(!settingsController.isEnabled)
+                .accessibilityIdentifier("searchInputModePicker")
+
+                HStack(spacing: DesignTokens.Spacing.md) {
+                    TextField(
+                        "検索",
+                        text: $viewModel.queryText,
+                        prompt: Text(SearchPanelState.placeholder(
+                            inputMode: viewModel.inputMode,
+                            isAIEnabled: settingsController.isEnabled
+                        ))
+                    )
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { submit() }
+                    .accessibilityIdentifier("searchQueryField")
+
+                    Button {
+                        submit()
+                    } label: {
+                        Label("検索", systemImage: "magnifyingglass")
+                    }
+                    .disabled(
+                        viewModel.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || state.isSearching
+                    )
+                    .accessibilityIdentifier("searchRunButton")
+                }
+            }
+
+            if !state.executedQueries.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: DesignTokens.Spacing.sm) {
+                        ForEach(state.executedQueries.indices, id: \.self) { index in
+                            ChipView(
+                                text: state.executedQueries[index],
+                                systemImage: "magnifyingglass",
+                                tone: .neutral
+                            )
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityIdentifier("searchExecutedQueries")
             }
 
             if let criteria = viewModel.criteria {
@@ -114,9 +176,9 @@ struct SearchPanelView: View {
                 }
             }
 
-            if let notice = viewModel.interpretationNotice {
-                MessageRow(notice, severity: .info)
-                    .accessibilityIdentifier("searchFallbackNotice")
+            ForEach(state.notices) { notice in
+                MessageRow(notice.message, severity: severity(for: notice.kind))
+                    .accessibilityIdentifier("searchNotice-\(noticeIdentifier(for: notice.kind))")
             }
 
             if !viewModel.unresolvedHints.isEmpty {
@@ -127,16 +189,27 @@ struct SearchPanelView: View {
                 .accessibilityIdentifier("searchUnresolvedHints")
             }
 
-            if state.isProcessing {
+            if state.showsSearchCancelButton {
                 HStack(spacing: DesignTokens.Spacing.md) {
                     LoadingRow("検索中...")
                     Spacer(minLength: DesignTokens.Spacing.md)
                     Button {
-                        viewModel.cancelInterpretation()
+                        viewModel.cancelSearch()
                     } label: {
                         Label("中断", systemImage: "xmark.circle")
                     }
                     .accessibilityIdentifier("searchCancelButton")
+                }
+            } else if state.showsRerankCancelButton {
+                HStack(spacing: DesignTokens.Spacing.md) {
+                    LoadingRow("関連度で並べ替え中...")
+                    Spacer(minLength: DesignTokens.Spacing.md)
+                    Button {
+                        viewModel.cancelReranking()
+                    } label: {
+                        Label("並べ替えを中断", systemImage: "xmark.circle")
+                    }
+                    .accessibilityIdentifier("searchRerankCancelButton")
                 }
             }
 
@@ -146,8 +219,18 @@ struct SearchPanelView: View {
             }
 
             if let errorMessage = state.errorMessage {
-                MessageRow(errorMessage, severity: .error)
-                    .accessibilityIdentifier("searchErrorMessage")
+                HStack(spacing: DesignTokens.Spacing.md) {
+                    MessageRow(errorMessage, severity: .error)
+                        .accessibilityIdentifier("searchErrorMessage")
+                    if state.canRetry {
+                        Button {
+                            submit()
+                        } label: {
+                            Label("再実行", systemImage: "arrow.clockwise")
+                        }
+                        .accessibilityIdentifier("searchRetryButton")
+                    }
+                }
             }
 
             ScrollView {
@@ -163,6 +246,24 @@ struct SearchPanelView: View {
                                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                                     if let status = issue.status {
                                         StatusChip(status: status)
+                                    }
+                                    if let relevance = state.relevance(for: issue.id) {
+                                        HStack(
+                                            alignment: .firstTextBaseline,
+                                            spacing: DesignTokens.Spacing.md
+                                        ) {
+                                            ChipView(
+                                                text: "関連度 \(relevance.score)%",
+                                                systemImage: "chart.bar.fill",
+                                                tone: .accent
+                                            )
+                                            .accessibilityIdentifier("searchResultScore-\(issue.id)")
+                                            Text(relevance.reason)
+                                                .font(DesignTokens.Typography.caption)
+                                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                                                .lineLimit(1)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -191,5 +292,32 @@ struct SearchPanelView: View {
 
     private func submit() {
         Task { await viewModel.submit() }
+    }
+
+    private func severity(for kind: SearchNotice.Kind) -> MessageRow.Severity {
+        switch kind {
+        case .partialQueryFailure, .candidateTruncated:
+            return .warning
+        case .interpretationUnavailable, .queryExpansionUnavailable,
+             .queryExpansionSkipped, .rerankingUnavailable:
+            return .info
+        }
+    }
+
+    private func noticeIdentifier(for kind: SearchNotice.Kind) -> String {
+        switch kind {
+        case .interpretationUnavailable:
+            return "interpretationUnavailable"
+        case .queryExpansionUnavailable:
+            return "queryExpansionUnavailable"
+        case .queryExpansionSkipped:
+            return "queryExpansionSkipped"
+        case .partialQueryFailure(let count):
+            return "partialQueryFailure-\(count)"
+        case .candidateTruncated(let total):
+            return "candidateTruncated-\(total)"
+        case .rerankingUnavailable:
+            return "rerankingUnavailable"
+        }
     }
 }

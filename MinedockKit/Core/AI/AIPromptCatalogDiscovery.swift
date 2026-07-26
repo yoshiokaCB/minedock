@@ -1,32 +1,6 @@
 import Foundation
 
 extension AIPromptCatalog {
-    static func searchInterpretation(_ input: SearchInterpretationInput) -> AITask {
-        let omission = input.didTruncateQuery
-            ? "注意: 入力上限に合わせるため、検索文の後半を省略しています。省略された内容がある前提で解釈してください。"
-            : "省略なし。"
-        return AITask(
-            kind: .searchInterpretation,
-            systemPrompt: """
-            あなたは自然文をRedmineの検索条件へ変換するアシスタントです。
-            \(structuredOutputInstruction)
-            次のスキーマを厳守してください:
-            {"keywords":["string"],"project":"string|null","status":"open|closed|any|ステータス名","assignee":"me|氏名|null","created_from":"yyyy-MM-dd|null","created_to":"yyyy-MM-dd|null","updated_from":"yyyy-MM-dd|null","updated_to":"yyyy-MM-dd|null"}
-            相対日付は基準日を使って絶対日付へ変換してください。
-            """,
-            userContent: """
-            以下の検索文を解釈してください。
-            \(omission)
-
-            基準日: \(dateOnlyString(input.referenceDate))
-            検索文:
-            \(input.query)
-            """,
-            maxTokens: 1_024,
-            temperature: 0.0
-        )
-    }
-
     static func relatedIssuesRanking(_ input: RelatedRankingInput) -> AITask {
         AITask(
             kind: .relatedIssuesRanking,
@@ -181,14 +155,6 @@ extension AIPromptCatalog {
         return digests.map {
             "- #\($0.id) \($0.subject) / \($0.statusName) / \(iso8601String($0.updatedOn))"
         }.joined(separator: "\n")
-    }
-
-    private static func dateOnlyString(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
     }
 
     private static func iso8601String(_ date: Date?) -> String {

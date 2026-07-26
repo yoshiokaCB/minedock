@@ -1,19 +1,20 @@
 import Foundation
 
-enum RewriteStyle: String, CaseIterable, Equatable {
+enum RewriteStyle: String, CaseIterable, Hashable {
     case polite    // 丁寧
     case concise   // 簡潔
 }
 
 /// AI タスク種別。フェーズ2-3 で case を追加して拡張する。
-enum AITaskKind: Equatable {
+enum AITaskKind: Hashable {
     case proofread                     // 誤字脱字修正（3.2）
     case rewrite(style: RewriteStyle)  // 文体調整（3.3）
     case paraphrase                    // 言い換え（3.4）
     case issueSummary                  // チケット要約（5.2）
     case updateSummary                 // 更新差分要約（6.2）
     case issueDraft                    // 作成支援（7.2）
-    case searchInterpretation          // 自然文から検索条件を解釈
+    case searchPlanning(mode: SearchInputMode) // 検索条件の解釈とクエリ展開
+    case searchReranking               // 検索候補を関連度順に並べ替え
     case relatedIssuesRanking          // 関連チケット候補をランク付け
     case duplicateDetection            // 起票前の重複候補を判定
     case projectSummary                // プロジェクト集約を要約

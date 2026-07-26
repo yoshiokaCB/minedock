@@ -33,6 +33,10 @@ struct DefaultBedrockStreamingClient: BedrockStreamingClient {
                             if case .text(let text) = deltaEvent.delta {
                                 continuation.yield(text)
                             }
+                        case .messagestop(let stopEvent):
+                            Self.logStopReason(stopEvent.stopReason, task: task)
+                        case .metadata(let metadataEvent):
+                            Self.logUsage(metadataEvent.usage, task: task)
                         default:
                             break
                         }
@@ -108,6 +112,38 @@ struct DefaultBedrockStreamingClient: BedrockStreamingClient {
         )
         config.awsCredentialIdentityResolver = identityResolver
         return BedrockRuntimeClient(config: config)
+    }
+
+    /// 応答が出力上限で打ち切られたかを記録する。
+    ///
+    /// `maxTokens` に達した場合、構造化出力タスクでは JSON が途中で切れてパースに失敗する。
+    /// 上限値の妥当性を実測で判断するための観測点。
+    private static func logStopReason(
+        _ stopReason: BedrockRuntimeClientTypes.StopReason?,
+        task: AITask
+    ) {
+        guard let stopReason else { return }
+        let reason = String(describing: stopReason)
+        if stopReason == .maxTokens {
+            Log.network.error(
+                "AI response truncated by output limit: taskKind=\(String(describing: task.kind), privacy: .public), stopReason=\(reason, privacy: .public), maxTokens=\(task.maxTokens, privacy: .public)"
+            )
+        } else {
+            Log.network.notice(
+                "AI response finished: taskKind=\(String(describing: task.kind), privacy: .public), stopReason=\(reason, privacy: .public)"
+            )
+        }
+    }
+
+    /// トークン使用量を記録する。プロンプト・応答の本文は一切出力しない。
+    private static func logUsage(
+        _ usage: BedrockRuntimeClientTypes.TokenUsage?,
+        task: AITask
+    ) {
+        guard let usage else { return }
+        Log.network.notice(
+            "AI token usage: taskKind=\(String(describing: task.kind), privacy: .public), inputTokens=\(usage.inputTokens ?? -1, privacy: .public), outputTokens=\(usage.outputTokens ?? -1, privacy: .public), maxTokens=\(task.maxTokens, privacy: .public)"
+        )
     }
 
     private func makeConverseStreamInput(

@@ -4,17 +4,18 @@ import XCTest
 
 /// ai-search-discovery タスク 2.1: 送信入力上限とプロンプト規約の検証。
 final class AIPromptCatalogDiscoveryTests: XCTestCase {
-    func testSearchQueryIsTruncatedAtTwoThousandCharactersAndPromptNotesOmission() {
-        let input = SearchInterpretationInput(
+    func testSearchPlanQueryIsTruncatedAtTwoThousandCharactersAndPromptNotesOmission() {
+        let input = SearchPlanInput(
             query: String(repeating: "あ", count: 2_100),
+            mode: .naturalLanguage,
             referenceDate: Date(timeIntervalSince1970: 1_700_000_000)
         )
 
-        let task = AIPromptCatalog.searchInterpretation(input)
+        let task = AIPromptCatalog.searchPlan(input)
 
         XCTAssertEqual(input.query.count, 2_000)
         XCTAssertTrue(task.userContent.contains("省略"))
-        XCTAssertEqual(task.kind, .searchInterpretation)
+        XCTAssertEqual(task.kind, .searchPlanning(mode: .naturalLanguage))
         XCTAssertEqual(task.maxTokens, 1_024)
     }
 

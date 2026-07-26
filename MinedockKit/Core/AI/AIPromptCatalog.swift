@@ -23,7 +23,14 @@ struct AIInputBudget: Equatable {
     static let defaultMaxCharacters = 40_000
     static let searchQueryMaxCharacters = 2_000
     /// AI 入力予算とは別に、URI の長大化による HTTP 414 を避ける Redmine 検索 q パラメータ用の短い上限。
+    /// 展開クエリ 1 本あたりの文字数上限にもこの値を再利用する（同じ q パラメータに載るため）。
     static let candidateSearchQueryMaxCharacters = 200
+    /// AI に生成させる展開クエリの最大本数。並列 fan-out の同時実行数でもある。
+    static let searchQueryCandidateMaxCount = 5
+    /// リランキングへ送る候補の最大件数。超過分は Redmine 順のまま末尾に残す。
+    static let searchRerankCandidateMaxCount = 50
+    static let searchRerankSubjectMaxCharacters = 200
+    static let searchRerankDescriptionMaxCharacters = 200
     static let discoveryDescriptionMaxCharacters = 4_000
     static let discoveryCandidateMaxCount = 20
     static let discoveryExcerptMaxCharacters = 300

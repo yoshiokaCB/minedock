@@ -1,18 +1,5 @@
 import Foundation
 
-/// 自然文検索の解釈に送信する最小入力。
-struct SearchInterpretationInput: Equatable {
-    let query: String
-    let referenceDate: Date
-    let didTruncateQuery: Bool
-
-    init(query: String, referenceDate: Date) {
-        self.query = String(query.prefix(AIInputBudget.searchQueryMaxCharacters))
-        self.referenceDate = referenceDate
-        self.didTruncateQuery = query.count > AIInputBudget.searchQueryMaxCharacters
-    }
-}
-
 /// 関連度・重複判定に送信する軽量候補。
 struct DiscoveryCandidate: Equatable {
     let id: Int

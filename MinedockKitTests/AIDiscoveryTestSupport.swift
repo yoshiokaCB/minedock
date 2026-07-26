@@ -1,14 +1,27 @@
 import Foundation
+import XCTest
 @testable import MinedockKit
 
 final class DiscoveryRedmineServiceSpy: RedmineService, @unchecked Sendable {
     var searchPages: [Result<Page<Issue>, AppError>] = []
     var candidateResults: [Result<[IssueSearchCandidate], AppError>] = []
+    var candidateResultsByQuery: [String: Result<[IssueSearchCandidate], AppError>] = [:]
     var aggregateResults: [Result<ProjectIssueAggregate, AppError>] = []
     var candidateDelayNanoseconds: UInt64 = 0
 
     private(set) var searchCalls: [(IssueSearchCriteria, PageRequest)] = []
-    private(set) var candidateCalls: [(query: String, projectIdentifier: String?, limit: Int, allWords: Bool)] = []
+    private var recordedCandidateCalls:
+        [(query: String, projectIdentifier: String?, limit: Int, allWords: Bool)] = []
+    private let candidateLock = NSLock()
+    private(set) var candidateCalls:
+        [(query: String, projectIdentifier: String?, limit: Int, allWords: Bool)] {
+        get {
+            candidateLock.withLock { recordedCandidateCalls }
+        }
+        set {
+            candidateLock.withLock { recordedCandidateCalls = newValue }
+        }
+    }
     private(set) var aggregateProjects: [Project] = []
 
     func searchIssues(
@@ -30,12 +43,17 @@ final class DiscoveryRedmineServiceSpy: RedmineService, @unchecked Sendable {
         limit: Int,
         allWords: Bool
     ) async -> Result<[IssueSearchCandidate], AppError> {
-        candidateCalls.append((query, projectIdentifier, limit, allWords))
+        let fallbackIndex = candidateLock.withLock {
+            recordedCandidateCalls.append((query, projectIdentifier, limit, allWords))
+            return recordedCandidateCalls.count - 1
+        }
         if candidateDelayNanoseconds > 0 {
             try? await Task.sleep(nanoseconds: candidateDelayNanoseconds)
         }
-        let index = candidateCalls.count - 1
-        return index < candidateResults.count ? candidateResults[index] : .success([])
+        if let keyedResult = candidateResultsByQuery[query] {
+            return keyedResult
+        }
+        return fallbackIndex < candidateResults.count ? candidateResults[fallbackIndex] : .success([])
     }
 
     func loadProjectIssueAggregate(
@@ -100,6 +118,74 @@ final class DiscoveryRedmineServiceSpy: RedmineService, @unchecked Sendable {
             statusDistribution: [],
             recentIssues: [],
             highPriorityOpenIssues: []
+        )
+    }
+}
+
+final class DiscoveryRedmineServiceSpyTests: XCTestCase {
+    func testQueryKeyedCandidateResultsRemainDeterministicAcrossConcurrentRuns() async {
+        let queries = (1...5).map { "query-\($0)" }
+        let expectedIDsByQuery = Dictionary(
+            uniqueKeysWithValues: queries.enumerated().map { index, query in
+                (query, [index + 1])
+            }
+        )
+        let spy = DiscoveryRedmineServiceSpy()
+        spy.candidateResultsByQuery = expectedIDsByQuery.mapValues { ids in
+            .success(ids.map(Self.candidate))
+        }
+        spy.candidateResults = queries.reversed().enumerated().map { index, _ in
+            .success([Self.candidate(100 + index)])
+        }
+        let context = RedmineServerContext.stub()
+        var firstRun: [String: [Int]]?
+
+        for iteration in 0..<10 {
+            let actual = await withTaskGroup(
+                of: (String, [Int]).self,
+                returning: [String: [Int]].self
+            ) { group in
+                for (index, query) in queries.enumerated() {
+                    group.addTask {
+                        let delayRank = (index + iteration) % queries.count
+                        try? await Task.sleep(nanoseconds: UInt64(delayRank) * 50_000)
+                        let result = await spy.searchIssueCandidates(
+                            context,
+                            query: query,
+                            projectIdentifier: "alpha",
+                            limit: 20,
+                            allWords: false
+                        )
+                        guard case .success(let candidates) = result else {
+                            return (query, [])
+                        }
+                        return (query, candidates.map(\.id))
+                    }
+                }
+
+                var resultsByQuery: [String: [Int]] = [:]
+                for await (query, ids) in group {
+                    resultsByQuery[query] = ids
+                }
+                return resultsByQuery
+            }
+
+            XCTAssertEqual(actual, expectedIDsByQuery)
+            if let firstRun {
+                XCTAssertEqual(actual, firstRun)
+            } else {
+                firstRun = actual
+            }
+        }
+    }
+
+    private static func candidate(_ id: Int) -> IssueSearchCandidate {
+        IssueSearchCandidate(
+            id: id,
+            title: "Issue \(id)",
+            excerpt: "Excerpt",
+            isClosed: false,
+            updatedOn: nil
         )
     }
 }

@@ -20,6 +20,7 @@ protocol RedmineService {
     func loadWikiPage(_ ctx: RedmineServerContext, projectId: String, title: String) async -> Result<WikiPage, AppError>
     func loadFilterMetadata(_ ctx: RedmineServerContext, projectId: String) async -> Result<IssueFilterMetadata, AppError>
     func searchIssues(_ ctx: RedmineServerContext, criteria: IssueSearchCriteria, page: PageRequest) async -> Result<Page<Issue>, AppError>
+    func searchExpandedIssues(_ ctx: RedmineServerContext, plan: ExpandedSearchPlan, criteria: IssueSearchCriteria) async -> Result<ExpandedSearchOutcome, AppError>
     func searchIssueCandidates(_ ctx: RedmineServerContext, query: String, projectIdentifier: String?, limit: Int, allWords: Bool) async -> Result<[IssueSearchCandidate], AppError>
     func loadProjectIssueAggregate(_ ctx: RedmineServerContext, project: Project) async -> Result<ProjectIssueAggregate, AppError>
 }
@@ -186,6 +187,166 @@ actor DefaultRedmineService: RedmineService {
                 )
                 return .success(RedmineMapper.issues(from: dtoPage))
             }
+        } catch {
+            return .failure(normalize(error))
+        }
+    }
+
+    /// 展開クエリを並列実行し、条件フィルタ適用済みの固定候補集合を返す。
+    func searchExpandedIssues(
+        _ ctx: RedmineServerContext,
+        plan: ExpandedSearchPlan,
+        criteria: IssueSearchCriteria
+    ) async -> Result<ExpandedSearchOutcome, AppError> {
+        await switchContextIfNeeded(ctx)
+        let client = clientFactory.makeClient(for: ctx)
+        let candidatePage = PageRequest.first(limit: plan.candidatePoolLimit)
+
+        guard !plan.queries.isEmpty else {
+            do {
+                let page = try await client.issues(
+                    criteria: criteria,
+                    page: candidatePage,
+                    sort: "updated_on:desc"
+                )
+                Log.network.notice(
+                    "Expanded search completed: queryCount=0, partialFailureCount=0"
+                )
+                if page.totalCount > plan.candidatePoolLimit {
+                    Log.network.notice(
+                        "Expanded search candidates truncated: uniqueCandidateCount=\(page.totalCount, privacy: .public)"
+                    )
+                }
+                return .success(
+                    ExpandedSearchOutcome(
+                        issues: RedmineMapper.issues(from: page).items,
+                        votesByID: [:],
+                        executedQueries: [],
+                        failedQueries: [],
+                        didTruncateCandidates: page.totalCount > plan.candidatePoolLimit,
+                        totalCandidateCount: page.totalCount
+                    )
+                )
+            } catch {
+                return .failure(normalize(error))
+            }
+        }
+
+        typealias IndexedSearchResult = (
+            index: Int,
+            query: String,
+            result: Result<QueryCandidateResult, AppError>
+        )
+
+        let indexedResults = await withTaskGroup(
+            of: IndexedSearchResult.self,
+            returning: [IndexedSearchResult].self
+        ) { group in
+            for (index, query) in plan.queries.enumerated() {
+                group.addTask {
+                    do {
+                        let page = try await client.search(
+                            query: query,
+                            projectIdentifier: criteria.projectId.map(String.init),
+                            page: .first(limit: plan.candidateLimitPerQuery)
+                        )
+                        return (
+                            index,
+                            query,
+                            .success(
+                                QueryCandidateResult(
+                                    query: query,
+                                    candidateIDs: page.items.map(\.id)
+                                )
+                            )
+                        )
+                    } catch AppError.notFound {
+                        return (
+                            index,
+                            query,
+                            .failure(
+                                .unsupported("この Redmine サーバーは全文検索 API に対応していません")
+                            )
+                        )
+                    } catch let error as AppError {
+                        return (index, query, .failure(error))
+                    } catch {
+                        return (index, query, .failure(.unknown(error.localizedDescription)))
+                    }
+                }
+            }
+
+            var completed: [IndexedSearchResult] = []
+            for await result in group {
+                completed.append(result)
+            }
+            return completed.sorted { $0.index < $1.index }
+        }
+
+        var successfulResults: [QueryCandidateResult] = []
+        var failedQueries: [FailedSearchQuery] = []
+        for indexedResult in indexedResults {
+            switch indexedResult.result {
+            case .success(let result):
+                successfulResults.append(result)
+            case .failure(let error):
+                failedQueries.append(FailedSearchQuery(query: indexedResult.query, error: error))
+            }
+        }
+        Log.network.notice(
+            "Expanded search completed: queryCount=\(plan.queries.count, privacy: .public), partialFailureCount=\(failedQueries.count, privacy: .public)"
+        )
+
+        guard !successfulResults.isEmpty else {
+            guard let firstFailure = failedQueries.first else {
+                return .failure(.unknown("展開検索の実行結果がありません"))
+            }
+            // 全クエリが失敗した場合は最初の失敗を返す。全て全文検索 API 非対応なら
+            // この値が `.unsupported` となり、呼び出し側の縮退契機になる。
+            return .failure(firstFailure.error)
+        }
+
+        let merged = SearchCandidateMerger.merge(
+            successfulResults,
+            limit: plan.candidatePoolLimit
+        )
+        if merged.didTruncate {
+            Log.network.notice(
+                "Expanded search candidates truncated: uniqueCandidateCount=\(merged.totalCandidateCount, privacy: .public)"
+            )
+        }
+        let executedQueries = successfulResults.map(\.query)
+
+        guard !merged.orderedIDs.isEmpty else {
+            return .success(
+                ExpandedSearchOutcome(
+                    issues: [],
+                    votesByID: merged.votesByID,
+                    executedQueries: executedQueries,
+                    failedQueries: failedQueries,
+                    didTruncateCandidates: merged.didTruncate,
+                    totalCandidateCount: merged.totalCandidateCount
+                )
+            )
+        }
+
+        do {
+            let page = try await client.issues(
+                criteria: criteria,
+                page: candidatePage,
+                issueIds: merged.orderedIDs,
+                sort: "updated_on:desc"
+            )
+            return .success(
+                ExpandedSearchOutcome(
+                    issues: RedmineMapper.issues(from: page).items,
+                    votesByID: merged.votesByID,
+                    executedQueries: executedQueries,
+                    failedQueries: failedQueries,
+                    didTruncateCandidates: merged.didTruncate,
+                    totalCandidateCount: merged.totalCandidateCount
+                )
+            )
         } catch {
             return .failure(normalize(error))
         }

@@ -393,7 +393,10 @@ final class AppCoordinator: ObservableObject {
             filterMetadata: issueViewModel.filterMetadataState.value ?? IssueFilterMetadata(),
             redmineService: redmineService,
             settingsController: aiSettingsController,
-            interpretationSession: SearchInterpretationSession(
+            planningSession: SearchPlanningSession(
+                runner: AIStructuredTaskRunner(service: aiService)
+            ),
+            rerankingSession: SearchRerankingSession(
                 runner: AIStructuredTaskRunner(service: aiService)
             )
         )

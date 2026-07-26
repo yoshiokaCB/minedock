@@ -501,10 +501,12 @@ final class AppCoordinatorTests: XCTestCase {
                 highPriorityOpenIssues: []
             )
         )
-        let aiService = SessionAIServiceMock(plans: [
-            .failure(.disabled),
-            .fragments(["Old server summary"])
-        ])
+        // 検索は計画に加えてリランキングでもストリームを消費するため、サマリーの応答は
+        // FIFO ではなく種別キーで固定し、検索側の呼び出し回数に左右されないようにする。
+        let aiService = SessionAIServiceMock(
+            plans: [.failure(.disabled)],
+            plansByKind: [.projectSummary: .fragments(["Old server summary"])]
+        )
         let settings = makeAISettingsController(isEnabled: true, aiService: aiService)
         let setup = await makeCoordinatorWithActiveAndTargetServers(
             redmineService: service,
@@ -693,6 +695,41 @@ final class StubAppRedmineService: RedmineService, @unchecked Sendable {
     ) async -> Result<Page<Issue>, AppError> {
         searchIssuesResult
             ?? .success(Page(items: [], offset: page.offset, limit: page.limit, totalCount: 0))
+    }
+
+    /// AI 有効時は計画が縮退しても展開検索の経路を通るため、`searchIssuesResult` と
+    /// 同じ内容を固定集合として返し、どちらの経路でもスタブの挙動を揃える。
+    func searchExpandedIssues(
+        _ ctx: RedmineServerContext,
+        plan: ExpandedSearchPlan,
+        criteria: IssueSearchCriteria
+    ) async -> Result<ExpandedSearchOutcome, AppError> {
+        switch searchIssuesResult {
+        case .success(let page):
+            return .success(
+                ExpandedSearchOutcome(
+                    issues: page.items,
+                    votesByID: Dictionary(uniqueKeysWithValues: page.items.map { ($0.id, 1) }),
+                    executedQueries: plan.queries,
+                    failedQueries: [],
+                    didTruncateCandidates: false,
+                    totalCandidateCount: page.items.count
+                )
+            )
+        case .failure(let error):
+            return .failure(error)
+        case nil:
+            return .success(
+                ExpandedSearchOutcome(
+                    issues: [],
+                    votesByID: [:],
+                    executedQueries: plan.queries,
+                    failedQueries: [],
+                    didTruncateCandidates: false,
+                    totalCandidateCount: 0
+                )
+            )
+        }
     }
 
     func loadProjectIssueAggregate(

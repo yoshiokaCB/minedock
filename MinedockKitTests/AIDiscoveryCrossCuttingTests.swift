@@ -85,7 +85,182 @@ final class AIDiscoveryCrossCuttingTests: XCTestCase {
         }
         await waitUntil { await allowedClient.streamCallCount == 1 }
         let sentTasks = await allowedClient.sentTasks
-        XCTAssertEqual(sentTasks.map(\.kind), [.searchInterpretation])
+        XCTAssertEqual(sentTasks.map(\.kind), [.searchPlanning(mode: .naturalLanguage)])
+    }
+
+    func testDisabledAISearchPlanningAndRerankingNeverSendExternally() async {
+        let client = AIDiscoveryBedrockClientSpy(finishesImmediately: true)
+        let service = makeService(
+            configuration: Self.configuration(isEnabled: false, consented: true),
+            credential: Self.credential,
+            client: client
+        )
+        let planning = SearchPlanningSession(
+            runner: AIStructuredTaskRunner(service: service)
+        )
+        let reranking = SearchRerankingSession(
+            runner: AIStructuredTaskRunner(service: service)
+        )
+
+        let planOutcome = await planning.plan(
+            query: "認証の問題",
+            mode: .naturalLanguage,
+            referenceDate: Date()
+        )
+        let rerankOutcome = await reranking.rerank(
+            intentText: "認証の問題",
+            candidates: [Self.issue(1, subject: "Active candidate")]
+        )
+
+        XCTAssertEqual(planOutcome, .fallback(reason: .aiUnavailable))
+        XCTAssertEqual(rerankOutcome, .unavailable(reason: .aiUnavailable))
+        let streamCallCount = await client.streamCallCount
+        XCTAssertEqual(streamCallCount, 0)
+        let sentTasks = await client.sentTasks
+        XCTAssertTrue(sentTasks.isEmpty)
+    }
+
+    func testTurningAIOffCancelsInFlightSearchPlanningAndRerankingTogether() async {
+        let client = AIDiscoveryBedrockClientSpy()
+        let configurationStore = InMemoryAIConfigurationStore(
+            configuration: Self.configuration(isEnabled: true, consented: true)
+        )
+        let credentialStore = InMemoryAICredentialStore(credential: Self.credential)
+        let service = DefaultAIService(
+            configurationStore: configurationStore,
+            credentialStore: credentialStore,
+            client: client
+        )
+        let cancelRecordingService = CancelRecordingAIService(base: service)
+        let controller = AISettingsController(
+            configurationStore: configurationStore,
+            credentialStore: credentialStore,
+            aiService: cancelRecordingService
+        )
+        let planning = SearchPlanningSession(
+            runner: AIStructuredTaskRunner(service: cancelRecordingService)
+        )
+        let reranking = SearchRerankingSession(
+            runner: AIStructuredTaskRunner(service: cancelRecordingService)
+        )
+
+        let planningRun = Task {
+            await planning.plan(
+                query: "認証の問題",
+                mode: .naturalLanguage,
+                referenceDate: Date()
+            )
+        }
+        await waitUntil {
+            await client.sentTasks.contains {
+                $0.kind == .searchPlanning(mode: .naturalLanguage)
+            }
+        }
+        let rerankingRun = Task {
+            await reranking.rerank(
+                intentText: "認証の問題",
+                candidates: [Self.issue(1, subject: "Active candidate")]
+            )
+        }
+        await waitUntil {
+            await client.sentTasks.contains { $0.kind == .searchReranking }
+        }
+
+        guard case .success = controller.setEnabled(false) else {
+            return XCTFail("AI OFF 切り替えの成功を期待")
+        }
+
+        let planningOutcome = await planningRun.value
+        let rerankingOutcome = await rerankingRun.value
+        XCTAssertEqual(planningOutcome, .cancelled)
+        XCTAssertEqual(rerankingOutcome, .cancelled)
+        XCTAssertEqual(planning.phase, .idle)
+        XCTAssertEqual(reranking.phase, .idle)
+        let cancelAllCallCount = await cancelRecordingService.cancelAllCallCount
+        XCTAssertEqual(cancelAllCallCount, 1)
+    }
+
+    func testPreSendGuardsBlockIncompleteSettingsAndRerankingUsesOnlyActiveServerCandidates() async {
+        let guardedCases: [(AIConfiguration, BedrockCredential?)] = [
+            (Self.configuration(isEnabled: false, consented: true), Self.credential),
+            (Self.configuration(isEnabled: false, consented: false), Self.credential),
+            (Self.configuration(isEnabled: true, consented: true), nil),
+            (Self.configuration(isEnabled: true, consented: true, modelId: ""), Self.credential),
+        ]
+
+        for (configuration, credential) in guardedCases {
+            let client = AIDiscoveryBedrockClientSpy(finishesImmediately: true)
+            let service = makeService(
+                configuration: configuration,
+                credential: credential,
+                client: client
+            )
+            let planning = SearchPlanningSession(
+                runner: AIStructuredTaskRunner(service: service)
+            )
+            let reranking = SearchRerankingSession(
+                runner: AIStructuredTaskRunner(service: service)
+            )
+
+            _ = await planning.plan(
+                query: "guarded",
+                mode: .keyword,
+                referenceDate: Date()
+            )
+            _ = await reranking.rerank(
+                intentText: "guarded",
+                candidates: [Self.issue(1, subject: "Guarded candidate")]
+            )
+
+            let streamCallCount = await client.streamCallCount
+            XCTAssertEqual(streamCallCount, 0)
+        }
+
+        let activeServerID = ServerID()
+        let foreignServerID = ServerID()
+        let activeIssue = Self.issue(101, subject: "ACTIVE-CANDIDATE")
+        let foreignIssue = Self.issue(202, subject: "FOREIGN-CANDIDATE")
+        let query = "shared-query"
+        let redmine = CrossCuttingExpandedSearchSpy()
+        redmine.candidatesByQuery = [
+            query: [
+                activeServerID: [activeIssue],
+                foreignServerID: [foreignIssue],
+            ],
+        ]
+        let ai = SessionAIServiceMock(
+            plansByKind: [
+                .searchPlanning(mode: .keyword): .fragments([
+                    #"{"queries":["shared-query"]}"#,
+                ]),
+                .searchReranking: .fragments([
+                    #"{"ranked":[{"id":101,"score":90,"reason":"match"}]}"#,
+                ]),
+            ]
+        )
+        let context = RedmineServerContext(
+            serverId: activeServerID,
+            baseURL: URL(string: "https://active.example.com")!,
+            contentFormat: .markdown,
+            apiKey: "active-key"
+        )
+        let viewModel = makeSearchViewModel(
+            context: context,
+            ai: ai,
+            redmine: redmine
+        )
+        viewModel.inputMode = .keyword
+        viewModel.queryText = "active search"
+
+        await viewModel.submit()
+
+        XCTAssertEqual(redmine.requestedServerIDs, [activeServerID])
+        XCTAssertEqual(redmine.requestedQueries, [[query]])
+        XCTAssertEqual(viewModel.resultsState.value?.items.map(\.id), [activeIssue.id])
+        let streamedTasks = await ai.streamedTasks
+        let rerankingTask = streamedTasks.first { $0.kind == .searchReranking }
+        XCTAssertTrue(rerankingTask?.userContent.contains("ACTIVE-CANDIDATE") == true)
+        XCTAssertFalse(rerankingTask?.userContent.contains("FOREIGN-CANDIDATE") == true)
     }
 
     func testTurningAIOffCancelsAllInFlightDiscoveryRequests() async {
@@ -106,7 +281,7 @@ final class AIDiscoveryCrossCuttingTests: XCTestCase {
             aiService: cancelRecordingService
         )
 
-        let search = SearchInterpretationSession(
+        let search = SearchPlanningSession(
             runner: AIStructuredTaskRunner(service: cancelRecordingService)
         )
         let relatedRedmine = DiscoveryRedmineServiceSpy()
@@ -135,7 +310,13 @@ final class AIDiscoveryCrossCuttingTests: XCTestCase {
             service: cancelRecordingService
         )
 
-        let searchRun = Task { await search.interpret(query: "認証の問題", referenceDate: Date()) }
+        let searchRun = Task {
+            await search.plan(
+                query: "認証の問題",
+                mode: .naturalLanguage,
+                referenceDate: Date()
+            )
+        }
         await waitUntil { await client.streamCallCount == 1 }
         let relatedRun = Task { await related.run() }
         await waitUntil { await client.streamCallCount == 2 }
@@ -165,7 +346,7 @@ final class AIDiscoveryCrossCuttingTests: XCTestCase {
         let sentTasks = await client.sentTasks
         let sentKinds = sentTasks.map(\.kind)
         XCTAssertEqual(sentKinds.count, 4)
-        XCTAssertTrue(sentKinds.contains(.searchInterpretation))
+        XCTAssertTrue(sentKinds.contains(.searchPlanning(mode: .naturalLanguage)))
         XCTAssertTrue(sentKinds.contains(.relatedIssuesRanking))
         XCTAssertTrue(sentKinds.contains(.duplicateDetection))
         XCTAssertTrue(sentKinds.contains(.projectSummary))
@@ -178,7 +359,7 @@ final class AIDiscoveryCrossCuttingTests: XCTestCase {
             credential: Self.credential,
             client: client
         )
-        let search = SearchInterpretationSession(runner: AIStructuredTaskRunner(service: service))
+        let search = SearchPlanningSession(runner: AIStructuredTaskRunner(service: service))
         let summaryRedmine = DiscoveryRedmineServiceSpy()
         summaryRedmine.aggregateResults = [.success(Self.aggregate)]
         let summary = ProjectSummarySession(
@@ -188,7 +369,13 @@ final class AIDiscoveryCrossCuttingTests: XCTestCase {
             service: service
         )
 
-        let searchRun = Task { await search.interpret(query: "認証の問題", referenceDate: Date()) }
+        let searchRun = Task {
+            await search.plan(
+                query: "認証の問題",
+                mode: .naturalLanguage,
+                referenceDate: Date()
+            )
+        }
         await waitUntil { await client.streamCallCount == 1 }
         let summaryRun = Task { await summary.run() }
         await waitUntil { await client.streamCallCount == 2 }
@@ -204,7 +391,10 @@ final class AIDiscoveryCrossCuttingTests: XCTestCase {
 
         XCTAssertEqual(summary.phase, .completed(text: "新サーバーとは独立したサマリー"))
         let sentTasks = await client.sentTasks
-        XCTAssertEqual(sentTasks.map(\.kind), [.searchInterpretation, .projectSummary])
+        XCTAssertEqual(
+            sentTasks.map(\.kind),
+            [.searchPlanning(mode: .naturalLanguage), .projectSummary]
+        )
     }
 
     func testSwitchingServersDiscardsOldServerSearchResultsThroughAppCoordinator() async throws {
@@ -260,8 +450,12 @@ final class AIDiscoveryCrossCuttingTests: XCTestCase {
     // MARK: - Helpers
 
     private func exerciseFeatureGroupWithGuardedService(_ service: AIService) async {
-        let search = SearchInterpretationSession(runner: AIStructuredTaskRunner(service: service))
-        let searchOutcome = await search.interpret(query: "認証の問題", referenceDate: Date())
+        let search = SearchPlanningSession(runner: AIStructuredTaskRunner(service: service))
+        let searchOutcome = await search.plan(
+            query: "認証の問題",
+            mode: .naturalLanguage,
+            referenceDate: Date()
+        )
         XCTAssertEqual(searchOutcome, .fallback(reason: .aiUnavailable))
 
         let relatedRedmine = DiscoveryRedmineServiceSpy()
@@ -310,6 +504,35 @@ final class AIDiscoveryCrossCuttingTests: XCTestCase {
             configurationStore: InMemoryAIConfigurationStore(configuration: configuration),
             credentialStore: InMemoryAICredentialStore(credential: credential),
             client: client
+        )
+    }
+
+    private func makeSearchViewModel(
+        context: RedmineServerContext,
+        ai: SessionAIServiceMock,
+        redmine: CrossCuttingExpandedSearchSpy
+    ) -> SearchViewModel {
+        let configurationStore = InMemoryAIConfigurationStore(
+            configuration: Self.configuration(isEnabled: true, consented: true)
+        )
+        let credentialStore = InMemoryAICredentialStore(credential: Self.credential)
+        let settings = AISettingsController(
+            configurationStore: configurationStore,
+            credentialStore: credentialStore,
+            aiService: ai
+        )
+        return SearchViewModel(
+            context: context,
+            projects: [],
+            filterMetadata: IssueFilterMetadata(),
+            redmineService: redmine,
+            settingsController: settings,
+            planningSession: SearchPlanningSession(
+                runner: AIStructuredTaskRunner(service: ai)
+            ),
+            rerankingSession: SearchRerankingSession(
+                runner: AIStructuredTaskRunner(service: ai)
+            )
         )
     }
 
@@ -374,6 +597,10 @@ final class AIDiscoveryCrossCuttingTests: XCTestCase {
         )
     }
 
+    private static func issue(_ id: Int, subject: String) -> Issue {
+        Issue(id: id, subject: subject, description: "Description")
+    }
+
     private static let credential = BedrockCredential(
         accessKeyId: "AKIAINTEGRATION",
         secretAccessKey: "integration-secret",
@@ -392,9 +619,96 @@ final class AIDiscoveryCrossCuttingTests: XCTestCase {
         highPriorityOpenIssues: []
     )
 
-    private static let searchTask = AIPromptCatalog.searchInterpretation(
-        SearchInterpretationInput(query: "認証の問題", referenceDate: Date(timeIntervalSince1970: 0))
+    private static let searchTask = AIPromptCatalog.searchPlan(
+        SearchPlanInput(
+            query: "認証の問題",
+            mode: .naturalLanguage,
+            referenceDate: Date(timeIntervalSince1970: 0)
+        )
     )
+}
+
+/// クエリ文字列とサーバー ID の組で候補を返し、サーバースコープを観測するスパイ。
+private final class CrossCuttingExpandedSearchSpy: RedmineService, @unchecked Sendable {
+    var candidatesByQuery: [String: [ServerID: [Issue]]] = [:]
+    private(set) var requestedServerIDs: [ServerID] = []
+    private(set) var requestedQueries: [[String]] = []
+
+    func searchExpandedIssues(
+        _ ctx: RedmineServerContext,
+        plan: ExpandedSearchPlan,
+        criteria: IssueSearchCriteria
+    ) async -> Result<ExpandedSearchOutcome, AppError> {
+        requestedServerIDs.append(ctx.serverId)
+        requestedQueries.append(plan.queries)
+
+        var issues: [Issue] = []
+        var seenIDs: Set<Int> = []
+        var votesByID: [Int: Int] = [:]
+        for query in plan.queries {
+            let candidates = candidatesByQuery[query]?[ctx.serverId] ?? []
+            for issue in candidates {
+                votesByID[issue.id, default: 0] += 1
+                if seenIDs.insert(issue.id).inserted {
+                    issues.append(issue)
+                }
+            }
+        }
+        return .success(
+            ExpandedSearchOutcome(
+                issues: issues,
+                votesByID: votesByID,
+                executedQueries: plan.queries,
+                failedQueries: [],
+                didTruncateCandidates: false,
+                totalCandidateCount: issues.count
+            )
+        )
+    }
+
+    // 以下はプロトコル拡張に既定実装がないため、このテストでは未使用の最小スタブを置く。
+
+    func testConnection(baseURL: URL, apiKey: String) async -> Result<RedmineUser, AppError> {
+        .success(RedmineUser(id: 1, displayName: "Tester"))
+    }
+
+    func loadProjects(_ ctx: RedmineServerContext) async -> Result<[Project], AppError> {
+        .success([])
+    }
+
+    func loadIssues(
+        _ ctx: RedmineServerContext,
+        filter: IssueFilter,
+        page: PageRequest
+    ) async -> Result<Page<Issue>, AppError> {
+        .success(Page(items: [], offset: page.offset, limit: page.limit, totalCount: 0))
+    }
+
+    func loadIssueDetail(_ ctx: RedmineServerContext, id: Int) async -> Result<Issue, AppError> {
+        .failure(.notFound)
+    }
+
+    func loadFilterMetadata(
+        _ ctx: RedmineServerContext,
+        projectId: String
+    ) async -> Result<IssueFilterMetadata, AppError> {
+        .success(IssueFilterMetadata())
+    }
+
+    func loadWikiIndex(
+        _ ctx: RedmineServerContext,
+        projectId: String
+    ) async -> Result<[WikiPageSummary], AppError> {
+        .success([])
+    }
+
+    func loadWikiPage(
+        _ ctx: RedmineServerContext,
+        projectId: String,
+        title: String
+    ) async -> Result<WikiPage, AppError> {
+        .failure(.notFound)
+    }
 }
 
 /// `cancelAll()` の呼び出しを記録しつつ、実サービスへ全操作を転送するデコレータ。

@@ -115,6 +115,23 @@ extension RedmineService {
         .success(Page(items: [], offset: page.offset, limit: page.limit, totalCount: 0))
     }
 
+    func searchExpandedIssues(
+        _ ctx: RedmineServerContext,
+        plan: ExpandedSearchPlan,
+        criteria: IssueSearchCriteria
+    ) async -> Result<ExpandedSearchOutcome, AppError> {
+        .success(
+            ExpandedSearchOutcome(
+                issues: [],
+                votesByID: [:],
+                executedQueries: [],
+                failedQueries: [],
+                didTruncateCandidates: false,
+                totalCandidateCount: 0
+            )
+        )
+    }
+
     func searchIssueCandidates(
         _ ctx: RedmineServerContext,
         query: String,

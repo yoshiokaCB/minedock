@@ -2,40 +2,121 @@ import XCTest
 @testable import MinedockKit
 
 final class SearchPanelStateTests: XCTestCase {
-    func testPlaceholderReflectsAIAvailability() {
-        XCTAssertEqual(SearchPanelState.placeholder(isAIEnabled: true), "自然な言葉でチケットを検索")
-        XCTAssertEqual(SearchPanelState.placeholder(isAIEnabled: false), "キーワードでチケットを検索")
+    func testPlaceholderReflectsInputModeAndAIAvailability() {
+        XCTAssertEqual(
+            SearchPanelState.placeholder(inputMode: .naturalLanguage, isAIEnabled: true),
+            "自然な言葉でチケットを検索"
+        )
+        XCTAssertEqual(
+            SearchPanelState.placeholder(inputMode: .keyword, isAIEnabled: true),
+            "キーワードでチケットを検索"
+        )
+        XCTAssertEqual(
+            SearchPanelState.placeholder(inputMode: .naturalLanguage, isAIEnabled: false),
+            "キーワードでチケットを検索"
+        )
     }
 
     func testLoadedEmptyShowsNoMatchesWithoutDiscardingCriteriaState() {
         let state = SearchPanelState(
             resultsState: .loaded(Page(items: [], offset: 0, limit: 25, totalCount: 0)),
-            interpretationPhase: .completed(text: "done")
+            runPhase: .idle
         )
 
         XCTAssertTrue(state.showsEmptyState)
         XCTAssertTrue(state.issues.isEmpty)
-        XCTAssertFalse(state.isProcessing)
+        XCTAssertFalse(state.isSearching)
+        XCTAssertFalse(state.isReranking)
         XCTAssertNil(state.errorMessage)
     }
 
-    func testInterpretationAndSearchLoadingBothShowProcessing() {
-        XCTAssertTrue(SearchPanelState(
+    func testRunPhaseDerivesSearchingAndRerankingTruthTable() {
+        assertProcessing(
             resultsState: .idle,
-            interpretationPhase: .streaming(partial: "")
-        ).isProcessing)
-        XCTAssertTrue(SearchPanelState(
+            runPhase: .idle,
+            isSearching: false,
+            isReranking: false
+        )
+        assertProcessing(
             resultsState: .loading,
-            interpretationPhase: .idle
-        ).isProcessing)
+            runPhase: .idle,
+            isSearching: true,
+            isReranking: false
+        )
+        assertProcessing(
+            resultsState: .loaded(emptyPage),
+            runPhase: .planning,
+            isSearching: true,
+            isReranking: false
+        )
+        assertProcessing(
+            resultsState: .loaded(emptyPage),
+            runPhase: .fetching,
+            isSearching: true,
+            isReranking: false
+        )
+        assertProcessing(
+            resultsState: .loaded(emptyPage),
+            runPhase: .reranking,
+            isSearching: false,
+            isReranking: true
+        )
+    }
+
+    func testCancelActionsRemainExclusiveWhenLoadingAndRerankingOverlap() {
+        let state = SearchPanelState(
+            resultsState: .loading,
+            runPhase: .reranking
+        )
+
+        XCTAssertTrue(state.isSearching)
+        XCTAssertTrue(state.isReranking)
+        XCTAssertTrue(state.showsSearchCancelButton)
+        XCTAssertFalse(state.showsRerankCancelButton)
+    }
+
+    func testPresentationDataIsDerivedWithoutDuplicateNotices() throws {
+        let firstNotice = SearchNotice(
+            kind: .queryExpansionUnavailable,
+            message: "first"
+        )
+        let duplicateNotice = SearchNotice(
+            kind: .queryExpansionUnavailable,
+            message: "duplicate"
+        )
+        let warningNotice = SearchNotice(
+            kind: .partialQueryFailure(count: 1),
+            message: "warning"
+        )
+        let relevance = RankedIssue(id: 42, score: 87, reason: "意図に一致")
+        let state = SearchPanelState(
+            resultsState: .loaded(Page(
+                items: [Issue(id: 42, subject: "Result", description: "")],
+                offset: 0,
+                limit: 25,
+                totalCount: 1
+            )),
+            runPhase: .reranking,
+            executedQueries: ["login failure", "authentication error"],
+            notices: [firstNotice, duplicateNotice, warningNotice],
+            relevanceByID: [42: relevance]
+        )
+
+        XCTAssertEqual(state.executedQueries, ["login failure", "authentication error"])
+        XCTAssertEqual(state.notices, [firstNotice, warningNotice])
+        XCTAssertEqual(try XCTUnwrap(state.relevance(for: 42)), relevance)
+        XCTAssertNil(state.relevance(for: 99))
+        XCTAssertFalse(state.showsSearchCancelButton)
+        XCTAssertTrue(state.showsRerankCancelButton)
     }
 
     func testErrorAndPagingBranches() {
         let error = SearchPanelState(
             resultsState: .error(.network("offline")),
-            interpretationPhase: .idle
+            runPhase: .idle
         )
         XCTAssertEqual(error.errorMessage, "offline")
+        XCTAssertTrue(error.canRetry)
 
         let page = SearchPanelState(
             resultsState: .loaded(Page(
@@ -44,10 +125,35 @@ final class SearchPanelStateTests: XCTestCase {
                 limit: 1,
                 totalCount: 2
             )),
-            interpretationPhase: .idle
+            runPhase: .idle
         )
         XCTAssertTrue(page.canLoadMore)
         XCTAssertFalse(page.showsEmptyState)
+        XCTAssertFalse(page.canRetry)
+    }
+
+    private var emptyPage: Page<Issue> {
+        Page(items: [], offset: 0, limit: 25, totalCount: 0)
+    }
+
+    private func assertProcessing(
+        resultsState: LoadState<Page<Issue>>,
+        runPhase: SearchRunPhase,
+        isSearching: Bool,
+        isReranking: Bool,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let state = SearchPanelState(resultsState: resultsState, runPhase: runPhase)
+        XCTAssertEqual(state.isSearching, isSearching, file: file, line: line)
+        XCTAssertEqual(state.isReranking, isReranking, file: file, line: line)
+        XCTAssertEqual(state.showsSearchCancelButton, isSearching, file: file, line: line)
+        XCTAssertEqual(
+            state.showsRerankCancelButton,
+            isReranking && !isSearching,
+            file: file,
+            line: line
+        )
     }
 
     func testCriteriaChipsCanBeEditedAndRemoved() throws {

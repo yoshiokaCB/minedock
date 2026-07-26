@@ -10,6 +10,7 @@ actor SessionAIServiceMock: AIService {
     }
 
     private var plans: [StreamPlan]
+    private var plansByKind: [AITaskKind: StreamPlan]
     private var continuations: [AITextStream.Continuation] = []
     private(set) var streamCallCount = 0
     private(set) var cancelAllCallCount = 0
@@ -17,19 +18,28 @@ actor SessionAIServiceMock: AIService {
     private(set) var cancelledStreamCount = 0
     private(set) var streamedTasks: [AITask] = []
 
-    init(plans: [StreamPlan] = []) {
+    init(
+        plans: [StreamPlan] = [],
+        plansByKind: [AITaskKind: StreamPlan] = [:]
+    ) {
         self.plans = plans
+        self.plansByKind = plansByKind
     }
 
     func enqueue(_ plan: StreamPlan) {
         plans.append(plan)
     }
 
+    func setPlan(_ plan: StreamPlan, for kind: AITaskKind) {
+        plansByKind[kind] = plan
+    }
+
     func stream(_ task: AITask) async -> Result<AITextStream, AIError> {
         streamCallCount += 1
         streamedTasks.append(task)
 
-        let plan = plans.isEmpty ? .fragments([]) : plans.removeFirst()
+        let plan = plansByKind[task.kind]
+            ?? (plans.isEmpty ? .fragments([]) : plans.removeFirst())
         switch plan {
         case .fragments(let fragments):
             return .success(AITextStream { continuation in
