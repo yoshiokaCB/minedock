@@ -74,7 +74,10 @@ xcodebuild test -project minedock.xcodeproj -scheme minedock -destination 'platf
 - **キャッシュ戦略**: 読み取りは TTL 付きキャッシュ（`CacheStore`、キーは serverId + identifier）。**書き込み成功時は関連する一覧キャッシュを identifier プレフィックスで失効**（`invalidate(serverId:identifierPrefix:)`）し、詳細は再取得して整合させる
 - **競合検知**: 編集の保存は楽観的に行い、サーバー側更新との競合を検知した場合はユーザーに上書き確認を出す（`ConflictPrompt`）
 - **AI はオプトイン＋境界に閉じた統合**: 同意ゲート・Keychain 分離・ストリーミング/キャンセル・SDK 境界など AI 統合の規約は `ai-integration.md` に集約
+- **並列 API 実行は結果を再整列してから合成する**: `withTaskGroup` の fan-out は完了順が不定なので、**呼び出し順のインデックスで並べ直してから**マージ・集約へ渡す。非同期の完了順が出力に影響してはならない
+- **外部 API の順序保証を前提にしない**: Redmine の `/search.json` はソート指定も順序保証も仕様にない。サーバー返却順に依存する並びは、**最終キーに ID を置いた全順序**で決定性を担保する
+- **Redmine API の構造的上限**: `issue_id` の指定は 100 件まで、クエリ長は HTTP 414 を避けるため 200 文字まで。上限は定数化し、二重防御（呼び出し側の切り詰め＋クライアント側の `prefix`）を掛ける
 
 ---
 _Document standards and patterns, not every dependency_
-_Last updated: 2026-07-13 — AI 統合の詳細を `ai-integration.md` へ切り出し（前回: 2026-07-08）_
+_Last updated: 2026-07-26 — 並列実行の再整列・外部 API の順序無保証・Redmine の構造的上限を追記（前回: 2026-07-13）_

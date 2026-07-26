@@ -416,9 +416,12 @@ AI 経路ではページ送りが**ネットワーク往復も AI 呼び出し�
 
 ```swift
 /// 1 本のクエリとその全文検索結果（クエリ順に整列して渡す）。
+///
+/// マージが必要とするのは ID と各クエリ内での順位だけなので、候補の実体ではなく
+/// ID 列を持つ。チケット実体は後段の `/issues.json` から得る。
 struct QueryCandidateResult: Equatable {
     let query: String
-    let candidates: [IssueSearchCandidate]
+    let candidateIDs: [Int]
 }
 
 struct MergedCandidates: Equatable {

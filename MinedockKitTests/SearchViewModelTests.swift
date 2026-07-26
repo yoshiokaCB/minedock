@@ -420,6 +420,30 @@ final class SearchViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.runPhase, .idle)
     }
 
+    func testFallbackQueryIsTruncatedToTheSearchQueryLengthLimit() async {
+        let ai = SessionAIServiceMock(plans: [.fragments([keywordPlan])])
+        let redmine = SearchRedmineServiceSpy()
+        redmine.expandedResults = [
+            .success(outcome(ids: [1], queries: ["auth"])),
+            .success(outcome(ids: [2], queries: []))
+        ]
+        let viewModel = makeViewModel(ai: ai, redmine: redmine, enabled: true)
+        viewModel.inputMode = .keyword
+        viewModel.queryText = "auth"
+        await viewModel.submit()
+
+        // 計画パーサを通らない縮退経路でも、q パラメータの長さ上限を超えないこと。
+        let longKeyword = String(repeating: "あ", count: 500)
+        await viewModel.updateCriteria(IssueSearchCriteria(keywords: [longKeyword]))
+
+        let queries = redmine.expandedCalls.last?.plan.queries ?? []
+        XCTAssertEqual(queries.count, 1)
+        XCTAssertEqual(
+            queries.first?.count,
+            AIInputBudget.candidateSearchQueryMaxCharacters
+        )
+    }
+
     private func makeAIViewModel(
         plan: String,
         outcome: ExpandedSearchOutcome

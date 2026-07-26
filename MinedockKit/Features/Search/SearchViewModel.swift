@@ -18,14 +18,6 @@ final class SearchViewModel: ObservableObject {
     let displayNames: SearchCriteriaDisplayNames
     var onOpenIssue: ((Int) -> Void)?
 
-    /// タスク 8 まで既存表示を保つための読み取り専用互換口。
-    var interpretationNotice: String? {
-        notices.first(where: {
-            $0.kind == .interpretationUnavailable
-                || $0.kind == .queryExpansionUnavailable
-        })?.message
-    }
-
     private let context: RedmineServerContext
     private let projects: [Project]
     private let filterMetadata: IssueFilterMetadata
@@ -176,11 +168,6 @@ final class SearchViewModel: ObservableObject {
         runPhase = .idle
     }
 
-    /// 旧 UI からの呼び出しを検索全体の中断へ接続する。
-    func cancelInterpretation() {
-        cancelSearch()
-    }
-
     func selectResult(_ issueID: Int) {
         onOpenIssue?(issueID)
     }
@@ -274,12 +261,16 @@ final class SearchViewModel: ObservableObject {
     }
 
     /// 単一クエリへの縮退規則。空のキーワードから空文字クエリを作らない。
+    ///
+    /// 展開クエリと同じ長さ上限を適用する。この経路は `SearchPlanParser` を通らないため、
+    /// ここで切り詰めないと長文のキーワードがそのまま `q` に載り HTTP 414 を招く（要件 1.5）。
     private func fallbackQueries(for criteria: IssueSearchCriteria) -> [String] {
         let normalized = criteria.keywords
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-        return normalized.isEmpty ? [] : [normalized]
+        guard !normalized.isEmpty else { return [] }
+        return [String(normalized.prefix(AIInputBudget.candidateSearchQueryMaxCharacters))]
     }
 
     /// 展開検索による固定集合を取得し、段階 1 の結果を即時に確定する。

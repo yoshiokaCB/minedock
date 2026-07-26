@@ -519,7 +519,7 @@ final class AppCoordinatorTests: XCTestCase {
         search.queryText = "old warning"
         await search.submit()
         XCTAssertEqual(search.resultsState.value?.items, [oldIssue])
-        XCTAssertNotNil(search.interpretationNotice)
+        XCTAssertFalse(search.notices.isEmpty)
 
         await setup.coordinator.selectServer(setup.targetServer.id)
         XCTAssertNil(setup.coordinator.searchViewModel)
@@ -527,7 +527,7 @@ final class AppCoordinatorTests: XCTestCase {
         setup.coordinator.presentSearch()
         let freshSearch = try XCTUnwrap(setup.coordinator.searchViewModel)
         XCTAssertTrue(freshSearch.resultsState.isIdle)
-        XCTAssertNil(freshSearch.interpretationNotice)
+        XCTAssertTrue(freshSearch.notices.isEmpty)
         XCTAssertTrue(freshSearch.unresolvedHints.isEmpty)
         setup.coordinator.dismissSearch()
 

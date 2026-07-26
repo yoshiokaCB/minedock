@@ -409,7 +409,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     func dismissSearch() {
-        searchViewModel?.cancelInterpretation()
+        searchViewModel?.cancelSearch()
         searchViewModel = nil
     }
 

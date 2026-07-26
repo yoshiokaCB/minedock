@@ -44,6 +44,11 @@
 **Location**: `/MinedockKit/Core/AI/`（基盤）, `/MinedockKit/Features/AIAssist/`・`/MinedockKit/Features/AISettings/`（UI）  
 **Purpose**: AI 入力支援。基盤は UI を持たず、セッション・View は Features 側に置く。アーキテクチャと統合パターンの詳細は `ai-integration.md` を参照。
 
+### 副作用のないアルゴリズム
+**Location**: `/MinedockKit/Core/<領域>/`（例: `Core/Search/`）  
+**Purpose**: ネットワーク・時刻・乱数・グローバル状態を参照しない純関数と、その入出力契約型。**決定性や順序保証が要件になっているロジックはここへ切り出す**。ViewModel の private メソッドに埋めると単体で固定できず、検証コストが跳ね上がる。  
+**Example**: `Core/Search/SearchCandidateMerger.swift`（候補マージと決定的な切り詰め）, `Core/Search/SearchResultOrderer.swift`（順序統合・件数不変）
+
 ### 機能モジュール
 **Location**: `/MinedockKit/Features/<FeatureName>/`  
 **Purpose**: 各機能に関連する View / ViewModel をまとめる（フィーチャーファースト）。機能内でまとまりが大きくなる場合はサブドメインごとにサブディレクトリを切る（例: `IssueViewer/Editing/` に編集セッション＋エディタ View を集約）。  
@@ -86,6 +91,12 @@
 
 編集セッションと同型の AI セッションパターン（`*Session` + `AIResponsePhase`）、合成ルート `AIEnvironment`、SDK 境界、`Settings` シーンなどの詳細は **`ai-integration.md`** を参照。
 
+### ページング責務の置き場所（ai-search-relevance で確立）
+
+- 通常の一覧は **Service が返した `Page` をそのまま使う**（サーバーページング）。
+- **並び順を後からクライアント側で変える場合のみ、`Page` の組み立てを ViewModel が持つ**。集合を確定させてから並べ替え、表示件数カーソルで切り出す。サーバーページングのままページごとに並べ替えると、2 ページ目以降で順序が破綻する。
+- 2 系統が共存する場合は「固定集合を保持しているか」を分岐条件にし、保持していない経路は従来どおり Service へ委ねる。
+
 ---
 _Document patterns, not file trees. New files following patterns shouldn't require updates_
-_Last updated: 2026-07-13 — Core/Editing ディレクトリを追記、AI 関連パターンの詳細を `ai-integration.md` へ切り出し（前回: 2026-07-08）_
+_Last updated: 2026-07-26 — Core の純関数配置とページング責務の指針を追記（前回: 2026-07-13）_
