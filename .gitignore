@@ -21,6 +21,9 @@ DerivedData/
 # ローカル実行用の derivedDataPath（アプリ起動確認に使用。コミットしない）
 .build-run/
 
+# xcodebuild の既定出力先（-derivedDataPath 未指定時に生成される）
+build/
+
 # CocoaPods
 Pods/
 Podfile.lock
