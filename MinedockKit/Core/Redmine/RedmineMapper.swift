@@ -97,6 +97,58 @@ enum RedmineMapper {
         mapPage(page, issue)
     }
 
+    // MARK: - 検索・集約
+
+    static func searchCandidate(from dto: SearchResultDTO) -> IssueSearchCandidate {
+        IssueSearchCandidate(
+            id: dto.id,
+            title: dto.title ?? "",
+            excerpt: dto.description ?? "",
+            isClosed: dto.type?.localizedCaseInsensitiveContains("closed") == true,
+            updatedOn: date(from: dto.datetime)
+        )
+    }
+
+    static func searchCandidates(from page: Page<SearchResultDTO>) -> [IssueSearchCandidate] {
+        page.items.map(searchCandidate)
+    }
+
+    /// 最新 100 件の母集団と優先度上位の未解決チケットから集約を構築する。
+    static func projectIssueAggregate(
+        projectName: String,
+        recentPage: Page<IssueDTO>,
+        highPriorityOpenPage: Page<IssueDTO>
+    ) -> ProjectIssueAggregate {
+        var statusOrder: [String] = []
+        var statusCounts: [String: Int] = [:]
+        for dto in recentPage.items {
+            let name = dto.status?.name ?? "不明"
+            if statusCounts[name] == nil {
+                statusOrder.append(name)
+            }
+            statusCounts[name, default: 0] += 1
+        }
+
+        return ProjectIssueAggregate(
+            projectName: projectName,
+            totalIssueCount: recentPage.totalCount,
+            statusDistribution: statusOrder.map {
+                StatusCount(statusName: $0, count: statusCounts[$0, default: 0])
+            },
+            recentIssues: recentPage.items.prefix(20).map(aggregateDigest),
+            highPriorityOpenIssues: highPriorityOpenPage.items.prefix(15).map(aggregateDigest)
+        )
+    }
+
+    private static func aggregateDigest(from dto: IssueDTO) -> AggregateIssueDigest {
+        AggregateIssueDigest(
+            id: dto.id,
+            subject: dto.subject ?? "",
+            statusName: dto.status?.name ?? "不明",
+            updatedOn: date(from: dto.updatedOn)
+        )
+    }
+
     // MARK: - Wiki
 
     static func wikiSummary(from dto: WikiPageSummaryDTO) -> WikiPageSummary {

@@ -62,20 +62,47 @@ struct IssueComposerView: View {
                     MessageRow(message(for: error), severity: .error)
                 }
 
-                Button {
-                    Task { await viewModel.create() }
-                } label: {
-                    HStack {
-                        Spacer()
-                        if viewModel.saveState.isSaving {
-                            SavingIndicator()
-                        } else {
-                            Text(viewModel.saveState.error == nil ? "作成" : "再試行")
+                if let warning = viewModel.duplicateWarning {
+                    DuplicateWarningView(
+                        state: warning,
+                        onCreateAnyway: {
+                            Task { await viewModel.confirmCreateDespiteDuplicates() }
+                        },
+                        onOpenExistingIssue: {
+                            viewModel.openExistingIssueFromWarning()
+                        },
+                        onBack: {
+                            viewModel.dismissDuplicateWarning()
                         }
-                        Spacer()
+                    )
+                } else if viewModel.isCheckingDuplicates {
+                    HStack(spacing: DesignTokens.Spacing.md) {
+                        LoadingRow("重複チケットを確認中...")
+                            .accessibilityIdentifier("duplicateDetectionIndicator")
+                        Spacer(minLength: DesignTokens.Spacing.md)
+                        Button {
+                            viewModel.cancelDuplicateDetection()
+                        } label: {
+                            Label("中断", systemImage: "xmark.circle")
+                        }
+                        .accessibilityIdentifier("duplicateDetectionCancelButton")
                     }
+                } else {
+                    Button {
+                        Task { await viewModel.requestCreate() }
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if viewModel.saveState.isSaving {
+                                SavingIndicator()
+                            } else {
+                                Text(viewModel.saveState.error == nil ? "作成" : "再試行")
+                            }
+                            Spacer()
+                        }
+                    }
+                    .disabled(!viewModel.isCreateActionAvailable)
                 }
-                .disabled(!viewModel.isCreateActionAvailable)
             }
         }
         .formStyle(.grouped)
@@ -83,6 +110,9 @@ struct IssueComposerView: View {
         .frame(minWidth: 480, minHeight: 520)
         .task {
             await viewModel.loadMetadata()
+        }
+        .onChange(of: viewModel.draft) { _ in
+            viewModel.draftDidChange()
         }
         .sheet(isPresented: descriptionProposalPresented) {
             if let session = descriptionProposalSession {

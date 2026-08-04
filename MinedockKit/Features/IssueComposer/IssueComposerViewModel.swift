@@ -8,8 +8,11 @@ final class IssueComposerViewModel: ObservableObject {
     private let context: RedmineServerContext
     private let service: RedmineService
     private let aiService: AIService
+    private let settingsController: AISettingsController?
     private var baselineTrackerId: Int?
     private var baselinePriorityId: Int?
+    private var lastDuplicateCheckInputHash: Int?
+    private var duplicateWarningInputHash: Int?
 
     @Published var draft: IssueDraft
     @Published var expandedEditorHasUnappliedChanges: Bool = false
@@ -20,24 +23,37 @@ final class IssueComposerViewModel: ObservableObject {
     @Published private(set) var metadataState: LoadState<IssueCreationMetadata> = .idle
     @Published private(set) var saveState: SaveState = .idle
     @Published private(set) var validationMessage: String?
+    @Published private(set) var duplicateWarning: DuplicateWarningState?
+    @Published private(set) var isCheckingDuplicates = false
 
     /// AI 下書き支援セッション（短い記述 → 件名・説明文の生成）。
     let draftAssistSession: IssueDraftAssistSession
+    let duplicateDetection: DuplicateDetectionSession
 
     var onCreated: ((Issue) -> Void)?
+    var onOpenExistingIssue: ((Int) -> Void)?
 
     init(
         project: Project,
         context: RedmineServerContext,
         service: RedmineService,
-        aiService: AIService = DisabledAIService()
+        aiService: AIService = DisabledAIService(),
+        settingsController: AISettingsController? = nil,
+        duplicateDetection: DuplicateDetectionSession? = nil
     ) {
         self.project = project
         self.context = context
         self.service = service
         self.aiService = aiService
+        self.settingsController = settingsController
         self.draft = IssueDraft(projectIdentifier: project.identifier)
         self.draftAssistSession = IssueDraftAssistSession(service: aiService)
+        self.duplicateDetection = duplicateDetection ?? DuplicateDetectionSession(
+            context: context,
+            projectIdentifier: project.identifier,
+            redmineService: service,
+            runner: AIStructuredTaskRunner(service: aiService)
+        )
 
         configureDraftAssistSession()
     }
@@ -163,6 +179,98 @@ final class IssueComposerViewModel: ObservableObject {
         case .failure(let error):
             saveState.fail(error)
         }
+    }
+
+    /// 重複検出を必要な入力につき一度だけ挟む、View 向けの作成入口。
+    func requestCreate() async {
+        guard !isCheckingDuplicates else { return }
+
+        let inputHash = duplicateInputHash
+        let hasDiscoveryInput = !draft.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !draft.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isAIEnabled = settingsController?.isEnabled ?? AIEnvironment.shared.settings.isEnabled
+        guard isAIEnabled,
+              hasDiscoveryInput,
+              lastDuplicateCheckInputHash != inputHash
+        else {
+            duplicateWarning = nil
+            duplicateWarningInputHash = nil
+            await create()
+            return
+        }
+
+        duplicateWarning = nil
+        duplicateWarningInputHash = nil
+        isCheckingDuplicates = true
+        let result = await duplicateDetection.check(
+            subject: draft.subject,
+            description: draft.description
+        )
+        isCheckingDuplicates = false
+
+        // フォームは検出中も編集可能。古い入力に対する結果は現在の入力へ適用しない。
+        guard duplicateInputHash == inputHash else { return }
+        lastDuplicateCheckInputHash = inputHash
+
+        switch result {
+        case .duplicatesFound(let verdict, let candidates):
+            guard
+                let highestConfidenceRank = verdict.findings.map(\.confidence.severityRank).max(),
+                let finding = verdict.findings.first(where: {
+                    $0.confidence.severityRank == highestConfidenceRank
+                }),
+                let candidate = candidates.first(where: { $0.id == finding.id })
+            else {
+                await create()
+                return
+            }
+            duplicateWarningInputHash = inputHash
+            duplicateWarning = DuplicateWarningState(finding: finding, candidate: candidate)
+        case .noDuplicates, .skipped:
+            await create()
+        }
+    }
+
+    /// 警告を確認した後はプリフライトへ戻らず、既存の作成処理をそのまま呼ぶ。
+    func confirmCreateDespiteDuplicates() async {
+        duplicateWarning = nil
+        duplicateWarningInputHash = nil
+        await create()
+    }
+
+    func dismissDuplicateWarning() {
+        duplicateWarning = nil
+        duplicateWarningInputHash = nil
+    }
+
+    @discardableResult
+    func openExistingIssueFromWarning() -> Bool {
+        guard
+            let issueID = duplicateWarning?.candidate.id,
+            let onOpenExistingIssue
+        else { return false }
+        onOpenExistingIssue(issueID)
+        return true
+    }
+
+    func cancelDuplicateDetection() {
+        duplicateDetection.cancel()
+    }
+
+    /// 入力変更後に古い候補を警告し続けないための View からの通知。
+    func draftDidChange() {
+        guard let duplicateWarningInputHash, duplicateWarningInputHash != duplicateInputHash else {
+            return
+        }
+        duplicateWarning = nil
+        self.duplicateWarningInputHash = nil
+    }
+
+    private var duplicateInputHash: Int {
+        var hasher = Hasher()
+        hasher.combine(draft.subject)
+        hasher.combine(draft.description)
+        return hasher.finalize()
     }
 
     private func apply(_ metadata: IssueCreationMetadata) {

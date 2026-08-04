@@ -19,6 +19,10 @@ protocol RedmineService {
     func loadWikiIndex(_ ctx: RedmineServerContext, projectId: String) async -> Result<[WikiPageSummary], AppError>
     func loadWikiPage(_ ctx: RedmineServerContext, projectId: String, title: String) async -> Result<WikiPage, AppError>
     func loadFilterMetadata(_ ctx: RedmineServerContext, projectId: String) async -> Result<IssueFilterMetadata, AppError>
+    func searchIssues(_ ctx: RedmineServerContext, criteria: IssueSearchCriteria, page: PageRequest) async -> Result<Page<Issue>, AppError>
+    func searchExpandedIssues(_ ctx: RedmineServerContext, plan: ExpandedSearchPlan, criteria: IssueSearchCriteria) async -> Result<ExpandedSearchOutcome, AppError>
+    func searchIssueCandidates(_ ctx: RedmineServerContext, query: String, projectIdentifier: String?, limit: Int, allWords: Bool) async -> Result<[IssueSearchCandidate], AppError>
+    func loadProjectIssueAggregate(_ ctx: RedmineServerContext, project: Project) async -> Result<ProjectIssueAggregate, AppError>
 }
 
 /// `RedmineAPIClient` を `RedmineServerContext` から生成する抽象（テストで差し替え可能）。
@@ -133,6 +137,276 @@ actor DefaultRedmineService: RedmineService {
             let domain = RedmineMapper.issues(from: dtoPage)
             await cache.store(CodableIssuePage(page: domain), key: key, ttl: defaultTTL)
             return .success(domain)
+        } catch {
+            return .failure(normalize(error))
+        }
+    }
+
+    // MARK: - 検索・発見（鮮度優先のためキャッシュ対象外）
+
+    func searchIssues(
+        _ ctx: RedmineServerContext,
+        criteria: IssueSearchCriteria,
+        page: PageRequest
+    ) async -> Result<Page<Issue>, AppError> {
+        await switchContextIfNeeded(ctx)
+        let client = clientFactory.makeClient(for: ctx)
+        let keywords = normalizedKeywords(criteria.keywords)
+
+        do {
+            guard !keywords.isEmpty else {
+                let dtoPage = try await client.issues(criteria: criteria, page: page)
+                return .success(RedmineMapper.issues(from: dtoPage))
+            }
+
+            do {
+                let candidates = try await client.search(
+                    query: keywords,
+                    projectIdentifier: criteria.projectId.map(String.init),
+                    page: .first(limit: PageRequest.maxLimit)
+                )
+                let ids = candidates.items.map(\.id)
+                guard !ids.isEmpty else {
+                    return .success(Page(items: [], offset: page.offset, limit: page.limit, totalCount: 0))
+                }
+                let dtoPage = try await client.issues(
+                    criteria: criteria,
+                    page: page,
+                    issueIds: ids,
+                    sort: "updated_on:desc"
+                )
+                return .success(RedmineMapper.issues(from: dtoPage))
+            } catch AppError.notFound {
+                // Search API 未対応時だけ件名部分一致へ透過的に縮退する。
+                Log.network.notice("Redmine Search API is unavailable; falling back to subject matching")
+                let dtoPage = try await client.issues(
+                    criteria: criteria,
+                    page: page,
+                    subjectContains: keywords,
+                    sort: "updated_on:desc"
+                )
+                return .success(RedmineMapper.issues(from: dtoPage))
+            }
+        } catch {
+            return .failure(normalize(error))
+        }
+    }
+
+    /// 展開クエリを並列実行し、条件フィルタ適用済みの固定候補集合を返す。
+    func searchExpandedIssues(
+        _ ctx: RedmineServerContext,
+        plan: ExpandedSearchPlan,
+        criteria: IssueSearchCriteria
+    ) async -> Result<ExpandedSearchOutcome, AppError> {
+        await switchContextIfNeeded(ctx)
+        let client = clientFactory.makeClient(for: ctx)
+        let candidatePage = PageRequest.first(limit: plan.candidatePoolLimit)
+
+        guard !plan.queries.isEmpty else {
+            do {
+                let page = try await client.issues(
+                    criteria: criteria,
+                    page: candidatePage,
+                    sort: "updated_on:desc"
+                )
+                Log.network.notice(
+                    "Expanded search completed: queryCount=0, partialFailureCount=0"
+                )
+                if page.totalCount > plan.candidatePoolLimit {
+                    Log.network.notice(
+                        "Expanded search candidates truncated: uniqueCandidateCount=\(page.totalCount, privacy: .public)"
+                    )
+                }
+                return .success(
+                    ExpandedSearchOutcome(
+                        issues: RedmineMapper.issues(from: page).items,
+                        votesByID: [:],
+                        executedQueries: [],
+                        failedQueries: [],
+                        didTruncateCandidates: page.totalCount > plan.candidatePoolLimit,
+                        totalCandidateCount: page.totalCount
+                    )
+                )
+            } catch {
+                return .failure(normalize(error))
+            }
+        }
+
+        typealias IndexedSearchResult = (
+            index: Int,
+            query: String,
+            result: Result<QueryCandidateResult, AppError>
+        )
+
+        let indexedResults = await withTaskGroup(
+            of: IndexedSearchResult.self,
+            returning: [IndexedSearchResult].self
+        ) { group in
+            for (index, query) in plan.queries.enumerated() {
+                group.addTask {
+                    do {
+                        let page = try await client.search(
+                            query: query,
+                            projectIdentifier: criteria.projectId.map(String.init),
+                            page: .first(limit: plan.candidateLimitPerQuery)
+                        )
+                        return (
+                            index,
+                            query,
+                            .success(
+                                QueryCandidateResult(
+                                    query: query,
+                                    candidateIDs: page.items.map(\.id)
+                                )
+                            )
+                        )
+                    } catch AppError.notFound {
+                        return (
+                            index,
+                            query,
+                            .failure(
+                                .unsupported("この Redmine サーバーは全文検索 API に対応していません")
+                            )
+                        )
+                    } catch let error as AppError {
+                        return (index, query, .failure(error))
+                    } catch {
+                        return (index, query, .failure(.unknown(error.localizedDescription)))
+                    }
+                }
+            }
+
+            var completed: [IndexedSearchResult] = []
+            for await result in group {
+                completed.append(result)
+            }
+            return completed.sorted { $0.index < $1.index }
+        }
+
+        var successfulResults: [QueryCandidateResult] = []
+        var failedQueries: [FailedSearchQuery] = []
+        for indexedResult in indexedResults {
+            switch indexedResult.result {
+            case .success(let result):
+                successfulResults.append(result)
+            case .failure(let error):
+                failedQueries.append(FailedSearchQuery(query: indexedResult.query, error: error))
+            }
+        }
+        Log.network.notice(
+            "Expanded search completed: queryCount=\(plan.queries.count, privacy: .public), partialFailureCount=\(failedQueries.count, privacy: .public)"
+        )
+
+        guard !successfulResults.isEmpty else {
+            guard let firstFailure = failedQueries.first else {
+                return .failure(.unknown("展開検索の実行結果がありません"))
+            }
+            // 全クエリが失敗した場合は最初の失敗を返す。全て全文検索 API 非対応なら
+            // この値が `.unsupported` となり、呼び出し側の縮退契機になる。
+            return .failure(firstFailure.error)
+        }
+
+        let merged = SearchCandidateMerger.merge(
+            successfulResults,
+            limit: plan.candidatePoolLimit
+        )
+        if merged.didTruncate {
+            Log.network.notice(
+                "Expanded search candidates truncated: uniqueCandidateCount=\(merged.totalCandidateCount, privacy: .public)"
+            )
+        }
+        let executedQueries = successfulResults.map(\.query)
+
+        guard !merged.orderedIDs.isEmpty else {
+            return .success(
+                ExpandedSearchOutcome(
+                    issues: [],
+                    votesByID: merged.votesByID,
+                    executedQueries: executedQueries,
+                    failedQueries: failedQueries,
+                    didTruncateCandidates: merged.didTruncate,
+                    totalCandidateCount: merged.totalCandidateCount
+                )
+            )
+        }
+
+        do {
+            let page = try await client.issues(
+                criteria: criteria,
+                page: candidatePage,
+                issueIds: merged.orderedIDs,
+                sort: "updated_on:desc"
+            )
+            return .success(
+                ExpandedSearchOutcome(
+                    issues: RedmineMapper.issues(from: page).items,
+                    votesByID: merged.votesByID,
+                    executedQueries: executedQueries,
+                    failedQueries: failedQueries,
+                    didTruncateCandidates: merged.didTruncate,
+                    totalCandidateCount: merged.totalCandidateCount
+                )
+            )
+        } catch {
+            return .failure(normalize(error))
+        }
+    }
+
+    func searchIssueCandidates(
+        _ ctx: RedmineServerContext,
+        query: String,
+        projectIdentifier: String?,
+        limit: Int,
+        allWords: Bool
+    ) async -> Result<[IssueSearchCandidate], AppError> {
+        await switchContextIfNeeded(ctx)
+        let client = clientFactory.makeClient(for: ctx)
+        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !normalizedQuery.isEmpty else {
+            return .failure(.validation("検索キーワードを入力してください"))
+        }
+
+        do {
+            let page = try await client.search(
+                query: normalizedQuery,
+                projectIdentifier: projectIdentifier,
+                page: .first(limit: min(max(1, limit), PageRequest.maxLimit)),
+                allWords: allWords
+            )
+            return .success(RedmineMapper.searchCandidates(from: page))
+        } catch AppError.notFound {
+            return .failure(.unsupported("この Redmine サーバーは全文検索 API に対応していません"))
+        } catch {
+            return .failure(normalize(error))
+        }
+    }
+
+    func loadProjectIssueAggregate(
+        _ ctx: RedmineServerContext,
+        project: Project
+    ) async -> Result<ProjectIssueAggregate, AppError> {
+        await switchContextIfNeeded(ctx)
+        let client = clientFactory.makeClient(for: ctx)
+
+        do {
+            let recentPage = try await client.issues(
+                criteria: IssueSearchCriteria(projectId: project.id, statusScope: .any),
+                page: .first(limit: PageRequest.maxLimit),
+                sort: "updated_on:desc"
+            )
+            let highPriorityOpenPage = try await client.issues(
+                criteria: IssueSearchCriteria(projectId: project.id, statusScope: .open),
+                page: .first(limit: 15),
+                sort: "priority:desc,updated_on:desc"
+            )
+            return .success(
+                RedmineMapper.projectIssueAggregate(
+                    projectName: project.name,
+                    recentPage: recentPage,
+                    highPriorityOpenPage: highPriorityOpenPage
+                )
+            )
         } catch {
             return .failure(normalize(error))
         }
@@ -371,6 +645,13 @@ actor DefaultRedmineService: RedmineService {
     }
 
     private var issuesIdentifierPrefix: String { "issues?" }
+
+    private func normalizedKeywords(_ keywords: [String]) -> String {
+        keywords
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
 
     private func issueDetailKey(_ ctx: RedmineServerContext, id: Int) -> CacheKey {
         CacheKey(serverId: ctx.serverId, identifier: "issue/\(id)")

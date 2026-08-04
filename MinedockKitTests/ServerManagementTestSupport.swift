@@ -106,6 +106,56 @@ extension RedmineService {
     ) async -> Result<IssueCreationMetadata, AppError> {
         .success(IssueCreationMetadata())
     }
+
+    func searchIssues(
+        _ ctx: RedmineServerContext,
+        criteria: IssueSearchCriteria,
+        page: PageRequest
+    ) async -> Result<Page<Issue>, AppError> {
+        .success(Page(items: [], offset: page.offset, limit: page.limit, totalCount: 0))
+    }
+
+    func searchExpandedIssues(
+        _ ctx: RedmineServerContext,
+        plan: ExpandedSearchPlan,
+        criteria: IssueSearchCriteria
+    ) async -> Result<ExpandedSearchOutcome, AppError> {
+        .success(
+            ExpandedSearchOutcome(
+                issues: [],
+                votesByID: [:],
+                executedQueries: [],
+                failedQueries: [],
+                didTruncateCandidates: false,
+                totalCandidateCount: 0
+            )
+        )
+    }
+
+    func searchIssueCandidates(
+        _ ctx: RedmineServerContext,
+        query: String,
+        projectIdentifier: String?,
+        limit: Int,
+        allWords: Bool
+    ) async -> Result<[IssueSearchCandidate], AppError> {
+        .success([])
+    }
+
+    func loadProjectIssueAggregate(
+        _ ctx: RedmineServerContext,
+        project: Project
+    ) async -> Result<ProjectIssueAggregate, AppError> {
+        .success(
+            ProjectIssueAggregate(
+                projectName: project.name,
+                totalIssueCount: 0,
+                statusDistribution: [],
+                recentIssues: [],
+                highPriorityOpenIssues: []
+            )
+        )
+    }
 }
 
 /// Keychain 保存だけを失敗させられるデコレータ。ロールバック検証に用いる。

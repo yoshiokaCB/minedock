@@ -34,6 +34,8 @@ final class IssueTab: Identifiable, ObservableObject {
     @Published fileprivate(set) var previousViewedAt: Date?
     /// チケット要約・差分要約の実行状態。
     @Published fileprivate(set) var summarySession: IssueSummarySession?
+    /// 表示中チケットに対する関連チケット探索の実行状態。
+    @Published fileprivate(set) var relatedIssuesSession: RelatedIssuesSession?
 
     init(id: Int) {
         self.id = id
@@ -107,6 +109,12 @@ final class IssueViewModel: ObservableObject {
 
     /// アクティブな `RedmineServerContext` を設定する（サーバー切替・起動時）。
     func activate(context: RedmineServerContext) {
+        if let previousContext = self.context, previousContext.serverId != context.serverId {
+            for tab in openTabs {
+                tab.relatedIssuesSession?.cancel()
+                tab.relatedIssuesSession = nil
+            }
+        }
         self.context = context
     }
 
@@ -143,6 +151,7 @@ final class IssueViewModel: ObservableObject {
     /// タブを閉じる。アクティブタブを閉じた場合は隣接タブへ移す。
     func closeTab(_ id: IssueTab.ID) {
         guard let index = openTabs.firstIndex(where: { $0.id == id }) else { return }
+        openTabs[index].relatedIssuesSession?.cancel()
         openTabs.remove(at: index)
         guard activeTabId == id else { return }
         if openTabs.isEmpty {
@@ -172,6 +181,7 @@ final class IssueViewModel: ObservableObject {
             recordViewHistory(for: tab, serverId: context.serverId)
             configureCommentComposeIfNeeded(for: issue, in: tab)
             configureSummarySession(for: issue, in: tab)
+            configureRelatedIssuesSession(for: issue, in: tab, context: context)
             renderBodies(of: issue, into: tab)
             tab.detailState = .loaded(issue)
         case .failure(let error):
@@ -193,6 +203,27 @@ final class IssueViewModel: ObservableObject {
             previousViewedAt: tab.previousViewedAt,
             service: aiService
         )
+    }
+
+    private func configureRelatedIssuesSession(
+        for issue: Issue,
+        in tab: IssueTab,
+        context: RedmineServerContext
+    ) {
+        tab.relatedIssuesSession?.cancel()
+        let session = RelatedIssuesSession(
+            context: context,
+            issue: issue,
+            projectIdentifier: nil,
+            redmineService: redmineService,
+            runner: AIStructuredTaskRunner(service: aiService)
+        )
+        session.onOpenIssue = { [weak self] issueID in
+            Task { @MainActor [weak self] in
+                await self?.openIssue(issueID)
+            }
+        }
+        tab.relatedIssuesSession = session
     }
 
     /// 説明本文とコメントを `ContentRenderer` でレンダリングしてタブへ格納する。
@@ -294,6 +325,9 @@ final class IssueViewModel: ObservableObject {
 
     private func applySavedIssue(_ issue: Issue, to tab: IssueTab) {
         configureCommentComposeIfNeeded(for: issue, in: tab)
+        if let context {
+            configureRelatedIssuesSession(for: issue, in: tab, context: context)
+        }
         renderBodies(of: issue, into: tab)
         tab.detailState = .loaded(issue)
     }

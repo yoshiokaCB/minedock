@@ -18,6 +18,7 @@ Redmine REST API のクライアントとして動作する。HTTP 層（`Redmin
 - **swift-markdown-ui**（gonzalezreal）: Markdown 本文のレンダリング。`MinedockKit` ターゲットの SPM 依存。**View 層で `Markdown` ビューを使う**（見出し/箇条書き/コード/引用/表をブロック描画。既定テーマは `colorScheme` 追従）。
   - 注意: `AttributedString(markdown:)` + `Text(_:)` は**ブロック要素を視覚化せずフラットになる**ため本文描画には使わない。レンダラは生 Markdown を渡し、描画は View 層に寄せる。
 - Textile レンダリングは外部依存を増やさず、`WKWebView` + ローカル変換 + テーマ別 CSS で対応（`MinedockKit/Core/Rendering`）。
+- **aws-sdk-swift**（awslabs）: AI 入力支援の Bedrock Runtime 呼び出し（ConverseStream）。SDK 境界・エラー正規化の規約は `ai-integration.md` を参照。
 
 ## Development Standards
 
@@ -40,6 +41,7 @@ Redmine REST API のクライアントとして動作する。HTTP 層（`Redmin
 - テストターゲットはメインターゲットと分離して管理する
 - ネットワーク層の単体・統合テストは `MockURLProtocol` で HTTP をスタブする（実サーバー不要・高速）
 - XCUITest（`minedockUITests`）は **ローカル Docker 上の Redmine を前提とした実サーバー受け入れテスト**。GUI セッションが必要で、ウィンドウ復元状態の破損対策として `-ApplePersistenceIgnoreState` を適用済み
+- AI 機能の UI テストは**実 Bedrock に接続しない**（環境変数によるフェイク注入。詳細は `ai-integration.md` のテスト戦略を参照）
 
 ## Development Environment
 
@@ -71,7 +73,11 @@ xcodebuild test -project minedock.xcodeproj -scheme minedock -destination 'platf
 - **非同期処理**: Swift Concurrency（async/await, Actor）を標準とする
 - **キャッシュ戦略**: 読み取りは TTL 付きキャッシュ（`CacheStore`、キーは serverId + identifier）。**書き込み成功時は関連する一覧キャッシュを identifier プレフィックスで失効**（`invalidate(serverId:identifierPrefix:)`）し、詳細は再取得して整合させる
 - **競合検知**: 編集の保存は楽観的に行い、サーバー側更新との競合を検知した場合はユーザーに上書き確認を出す（`ConflictPrompt`）
+- **AI はオプトイン＋境界に閉じた統合**: 同意ゲート・Keychain 分離・ストリーミング/キャンセル・SDK 境界など AI 統合の規約は `ai-integration.md` に集約
+- **並列 API 実行は結果を再整列してから合成する**: `withTaskGroup` の fan-out は完了順が不定なので、**呼び出し順のインデックスで並べ直してから**マージ・集約へ渡す。非同期の完了順が出力に影響してはならない
+- **外部 API の順序保証を前提にしない**: Redmine の `/search.json` はソート指定も順序保証も仕様にない。サーバー返却順に依存する並びは、**最終キーに ID を置いた全順序**で決定性を担保する
+- **Redmine API の構造的上限**: `issue_id` の指定は 100 件まで、クエリ長は HTTP 414 を避けるため 200 文字まで。上限は定数化し、二重防御（呼び出し側の切り詰め＋クライアント側の `prefix`）を掛ける
 
 ---
 _Document standards and patterns, not every dependency_
-_Last updated: 2026-07-08 — 書き込み API・キャッシュ失効・DesignSystem・テスト戦略（MockURLProtocol / Docker Redmine UITest）を追記_
+_Last updated: 2026-07-26 — 並列実行の再整列・外部 API の順序無保証・Redmine の構造的上限を追記（前回: 2026-07-13）_

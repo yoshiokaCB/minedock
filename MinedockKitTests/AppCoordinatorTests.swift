@@ -28,7 +28,9 @@ final class AppCoordinatorTests: XCTestCase {
 
     private func makeCoordinatorWithActiveServer(
         redmineService: RedmineService = StubRedmineService(),
-        contentFormat: ContentFormat = .markdown
+        contentFormat: ContentFormat = .markdown,
+        aiService: AIService = DisabledAIService(),
+        aiSettingsController: AISettingsController? = nil
     ) async -> AppCoordinator {
         let store = InMemoryServerStore()
         let keychain = InMemoryKeychainService()
@@ -43,7 +45,9 @@ final class AppCoordinatorTests: XCTestCase {
         let coordinator = makeCoordinator(
             redmineService: redmineService,
             serverStore: store,
-            keychainService: keychain
+            keychainService: keychain,
+            aiService: aiService,
+            aiSettingsController: aiSettingsController
         )
         await coordinator.selectServer(server.id)
         return coordinator
@@ -53,21 +57,53 @@ final class AppCoordinatorTests: XCTestCase {
         redmineService: RedmineService,
         serverStore: ServerStore = InMemoryServerStore(),
         keychainService: KeychainService = InMemoryKeychainService(),
-        contentRenderer: ContentRenderer = CompositeContentRenderer()
+        contentRenderer: ContentRenderer = CompositeContentRenderer(),
+        aiService: AIService = DisabledAIService(),
+        aiSettingsController: AISettingsController? = nil
     ) -> AppCoordinator {
-        AppCoordinator(
+        let settingsController = aiSettingsController ?? makeAISettingsController(
+            isEnabled: false,
+            aiService: aiService
+        )
+        return AppCoordinator(
             redmineService: redmineService,
             keychainService: keychainService,
             serverStore: serverStore,
             cacheStore: SpyCacheStore(),
             contentRenderer: contentRenderer,
             localFileService: DefaultLocalFileService(),
+            aiService: aiService,
+            aiSettingsController: settingsController,
             theme: .light
         )
     }
 
+    private func makeAISettingsController(
+        isEnabled: Bool,
+        aiService: AIService
+    ) -> AISettingsController {
+        var configuration = AIConfiguration.default
+        configuration.isEnabled = isEnabled
+        configuration.hasConsentedToExternalTransfer = isEnabled
+        configuration.modelId = isEnabled ? "test-model" : ""
+        let credential = isEnabled
+            ? BedrockCredential(
+                accessKeyId: "test-key",
+                secretAccessKey: "test-secret",
+                sessionToken: nil
+            )
+            : nil
+        return AISettingsController(
+            configurationStore: InMemoryAIConfigurationStore(configuration: configuration),
+            credentialStore: InMemoryAICredentialStore(credential: credential),
+            aiService: aiService
+        )
+    }
+
     private func makeCoordinatorWithActiveAndTargetServers(
-        redmineService: RedmineService
+        redmineService: RedmineService,
+        aiService: AIService = DisabledAIService(),
+        aiSettingsController: AISettingsController? = nil
     ) async -> (coordinator: AppCoordinator, activeServer: RedmineServer, targetServer: RedmineServer) {
         let store = InMemoryServerStore()
         let keychain = InMemoryKeychainService()
@@ -89,7 +125,9 @@ final class AppCoordinatorTests: XCTestCase {
         let coordinator = makeCoordinator(
             redmineService: redmineService,
             serverStore: store,
-            keychainService: keychain
+            keychainService: keychain,
+            aiService: aiService,
+            aiSettingsController: aiSettingsController
         )
         await coordinator.selectServer(activeServer.id)
         return (coordinator, activeServer, targetServer)
@@ -365,6 +403,155 @@ final class AppCoordinatorTests: XCTestCase {
         XCTAssertEqual(service.loadIssuesArguments.map { $0.filter.projectId }, [project.id])
     }
 
+    // MARK: - ai-search-discovery Wave 4 シート調停
+
+    func test_presentSearch_noopsWithoutActiveServer() {
+        let coordinator = makeCoordinator(redmineService: StubRedmineService())
+
+        coordinator.presentSearch()
+
+        XCTAssertNil(coordinator.searchViewModel)
+    }
+
+    func test_sheetPresentation_isFirstPresentedWinsAcrossComposerSearchAndSummary() async {
+        let project = makeProject()
+
+        let searchFirst = await makeCoordinatorWithActiveServer()
+        searchFirst.selectProject(project)
+        searchFirst.presentSearch()
+        searchFirst.presentIssueComposerForSelectedProject()
+        searchFirst.presentProjectSummaryForSelectedProject()
+        XCTAssertNotNil(searchFirst.searchViewModel)
+        XCTAssertNil(searchFirst.composer)
+        XCTAssertNil(searchFirst.projectSummarySession)
+
+        let composerFirst = await makeCoordinatorWithActiveServer()
+        composerFirst.selectProject(project)
+        composerFirst.presentIssueComposerForSelectedProject()
+        composerFirst.presentSearch()
+        composerFirst.presentProjectSummaryForSelectedProject()
+        XCTAssertNotNil(composerFirst.composer)
+        XCTAssertNil(composerFirst.searchViewModel)
+        XCTAssertNil(composerFirst.projectSummarySession)
+
+        let summaryFirst = await makeCoordinatorWithActiveServer()
+        summaryFirst.selectProject(project)
+        summaryFirst.presentProjectSummaryForSelectedProject()
+        summaryFirst.presentSearch()
+        summaryFirst.presentIssueComposerForSelectedProject()
+        XCTAssertNotNil(summaryFirst.projectSummarySession)
+        XCTAssertNil(summaryFirst.searchViewModel)
+        XCTAssertNil(summaryFirst.composer)
+    }
+
+    func test_searchResultSelection_dismissesSearchBeforeOpeningIssueTab() async throws {
+        let service = StubAppRedmineService()
+        service.issueDetailResults[42] = .success(
+            Issue(id: 42, subject: "Search result", description: "Body")
+        )
+        let coordinator = await makeCoordinatorWithActiveServer(redmineService: service)
+        coordinator.presentSearch()
+        let search = try XCTUnwrap(coordinator.searchViewModel)
+
+        search.selectResult(42)
+
+        XCTAssertNil(coordinator.searchViewModel)
+        for _ in 0..<10 {
+            if coordinator.issueViewModel.activeTab?.id == 42 { break }
+            await Task.yield()
+        }
+        XCTAssertEqual(coordinator.issueViewModel.activeTab?.id, 42)
+    }
+
+    func test_composerOpenExistingIssueCallback_keepsComposerPresented() async throws {
+        let project = makeProject()
+        let service = StubAppRedmineService()
+        service.issueDetailResults[7] = .success(
+            Issue(id: 7, subject: "Possible duplicate", description: "Body")
+        )
+        let coordinator = await makeCoordinatorWithActiveServer(redmineService: service)
+        coordinator.selectProject(project)
+        coordinator.presentIssueComposerForSelectedProject()
+        let composer = try XCTUnwrap(coordinator.composer)
+
+        composer.onOpenExistingIssue?(7)
+
+        for _ in 0..<10 {
+            if coordinator.issueViewModel.activeTab?.id == 7 { break }
+            await Task.yield()
+        }
+        XCTAssertTrue(coordinator.composer === composer)
+        XCTAssertEqual(coordinator.issueViewModel.activeTab?.id, 7)
+    }
+
+    func test_switchingServers_discardsPreviousSearchResultsWarningsAndSummaryContent() async throws {
+        let project = makeProject()
+        let oldIssue = Issue(id: 81, subject: "Old server result", description: "Old")
+        let service = StubAppRedmineService()
+        service.projects = [project]
+        service.searchIssuesResult = .success(
+            Page(items: [oldIssue], offset: 0, limit: 25, totalCount: 1)
+        )
+        service.projectAggregateResult = .success(
+            ProjectIssueAggregate(
+                projectName: project.name,
+                totalIssueCount: 1,
+                statusDistribution: [StatusCount(statusName: "Open", count: 1)],
+                recentIssues: [],
+                highPriorityOpenIssues: []
+            )
+        )
+        // 検索は計画に加えてリランキングでもストリームを消費するため、サマリーの応答は
+        // FIFO ではなく種別キーで固定し、検索側の呼び出し回数に左右されないようにする。
+        let aiService = SessionAIServiceMock(
+            plans: [.failure(.disabled)],
+            plansByKind: [.projectSummary: .fragments(["Old server summary"])]
+        )
+        let settings = makeAISettingsController(isEnabled: true, aiService: aiService)
+        let setup = await makeCoordinatorWithActiveAndTargetServers(
+            redmineService: service,
+            aiService: aiService,
+            aiSettingsController: settings
+        )
+
+        setup.coordinator.presentSearch()
+        let search = try XCTUnwrap(setup.coordinator.searchViewModel)
+        search.queryText = "old warning"
+        await search.submit()
+        XCTAssertEqual(search.resultsState.value?.items, [oldIssue])
+        XCTAssertFalse(search.notices.isEmpty)
+
+        await setup.coordinator.selectServer(setup.targetServer.id)
+        XCTAssertNil(setup.coordinator.searchViewModel)
+
+        setup.coordinator.presentSearch()
+        let freshSearch = try XCTUnwrap(setup.coordinator.searchViewModel)
+        XCTAssertTrue(freshSearch.resultsState.isIdle)
+        XCTAssertTrue(freshSearch.notices.isEmpty)
+        XCTAssertTrue(freshSearch.unresolvedHints.isEmpty)
+        setup.coordinator.dismissSearch()
+
+        setup.coordinator.selectProject(project)
+        setup.coordinator.presentProjectSummaryForSelectedProject()
+        let summary = try XCTUnwrap(setup.coordinator.projectSummarySession)
+        await summary.run()
+        guard case .completed(let text) = summary.phase else {
+            return XCTFail("旧サーバーのサマリー内容が生成済みであるべき")
+        }
+        XCTAssertEqual(text, "Old server summary")
+
+        await setup.coordinator.selectServer(setup.activeServer.id)
+        XCTAssertNil(setup.coordinator.searchViewModel)
+        XCTAssertNil(setup.coordinator.projectSummarySession)
+
+        setup.coordinator.selectProject(project)
+        setup.coordinator.presentProjectSummaryForSelectedProject()
+        let freshSummary = try XCTUnwrap(setup.coordinator.projectSummarySession)
+        XCTAssertEqual(freshSummary.phase, .idle)
+        XCTAssertTrue(freshSummary.aggregateState.isIdle)
+        XCTAssertNil(freshSummary.validationMessage)
+    }
+
     // MARK: - 5.1 破棄確認ゲート
 
     /// シート未反映フラグのみが真のタブを閉じると破棄確認が出ること。
@@ -453,15 +640,18 @@ final class AppCoordinatorTests: XCTestCase {
 
 /// Issue 詳細・Wiki ページの両方を固定結果で返す統合テスト用スタブ。
 final class StubAppRedmineService: RedmineService, @unchecked Sendable {
+    var projects: [Project] = []
     var issueDetailResults: [Int: Result<Issue, AppError>] = [:]
     var wikiPageResults: [String: Result<WikiPage, AppError>] = [:]
+    var searchIssuesResult: Result<Page<Issue>, AppError>?
+    var projectAggregateResult: Result<ProjectIssueAggregate, AppError>?
 
     func testConnection(baseURL: URL, apiKey: String) async -> Result<RedmineUser, AppError> {
         .success(RedmineUser(id: 1, displayName: "Tester"))
     }
 
     func loadProjects(_ ctx: RedmineServerContext) async -> Result<[Project], AppError> {
-        .success([])
+        .success(projects)
     }
 
     func loadIssues(
@@ -496,6 +686,66 @@ final class StubAppRedmineService: RedmineService, @unchecked Sendable {
         projectId: String
     ) async -> Result<IssueFilterMetadata, AppError> {
         .success(IssueFilterMetadata())
+    }
+
+    func searchIssues(
+        _ ctx: RedmineServerContext,
+        criteria: IssueSearchCriteria,
+        page: PageRequest
+    ) async -> Result<Page<Issue>, AppError> {
+        searchIssuesResult
+            ?? .success(Page(items: [], offset: page.offset, limit: page.limit, totalCount: 0))
+    }
+
+    /// AI 有効時は計画が縮退しても展開検索の経路を通るため、`searchIssuesResult` と
+    /// 同じ内容を固定集合として返し、どちらの経路でもスタブの挙動を揃える。
+    func searchExpandedIssues(
+        _ ctx: RedmineServerContext,
+        plan: ExpandedSearchPlan,
+        criteria: IssueSearchCriteria
+    ) async -> Result<ExpandedSearchOutcome, AppError> {
+        switch searchIssuesResult {
+        case .success(let page):
+            return .success(
+                ExpandedSearchOutcome(
+                    issues: page.items,
+                    votesByID: Dictionary(uniqueKeysWithValues: page.items.map { ($0.id, 1) }),
+                    executedQueries: plan.queries,
+                    failedQueries: [],
+                    didTruncateCandidates: false,
+                    totalCandidateCount: page.items.count
+                )
+            )
+        case .failure(let error):
+            return .failure(error)
+        case nil:
+            return .success(
+                ExpandedSearchOutcome(
+                    issues: [],
+                    votesByID: [:],
+                    executedQueries: plan.queries,
+                    failedQueries: [],
+                    didTruncateCandidates: false,
+                    totalCandidateCount: 0
+                )
+            )
+        }
+    }
+
+    func loadProjectIssueAggregate(
+        _ ctx: RedmineServerContext,
+        project: Project
+    ) async -> Result<ProjectIssueAggregate, AppError> {
+        projectAggregateResult
+            ?? .success(
+                ProjectIssueAggregate(
+                    projectName: project.name,
+                    totalIssueCount: 0,
+                    statusDistribution: [],
+                    recentIssues: [],
+                    highPriorityOpenIssues: []
+                )
+            )
     }
 }
 

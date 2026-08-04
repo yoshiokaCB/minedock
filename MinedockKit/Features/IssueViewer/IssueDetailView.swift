@@ -37,6 +37,10 @@ struct IssueDetailView: View {
                     AISummaryPanel(session: session, previousViewedAt: tab.previousViewedAt)
                 }
 
+                if let session = tab.relatedIssuesSession {
+                    RelatedIssuesPanel(session: session)
+                }
+
                 descriptionCard
 
                 if !issue.journals.isEmpty {
